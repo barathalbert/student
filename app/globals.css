@@ -1930,3 +1930,25 @@ hr{
     right: 0;
   }
 }
+/* Append this to your global stylesheet (e.g. app/globals.css) */
+
+.table-toolbar { display: flex; gap: 12px; margin: 20px 0; flex-wrap: wrap; }
+.search-box {
+  display: flex; align-items: center; gap: 8px; flex: 1; min-width: 220px;
+  padding: 0 12px; border: 1px solid #dfe7dc; border-radius: 10px; background: #fff;
+}
+.search-box input { border: 0; outline: 0; padding: 10px 0; width: 100%; background: transparent; }
+.table-toolbar select { padding: 10px 12px; border: 1px solid #dfe7dc; border-radius: 10px; background: #fff; }
+
+.table-card { overflow-x: auto; padding: 0; }
+.data-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.data-table th, .data-table td { padding: 14px 16px; text-align: left; white-space: nowrap; }
+.data-table thead { background: #f4f8f2; }
+.data-table tbody tr { border-top: 1px solid #edf1ea; }
+.data-table tbody tr:hover { background: #fafcf9; }
+.data-table .empty { text-align: center; color: #888; padding: 32px; }
+
+.status { padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+.status-active { background: #e1f3e8; color: #27865d; }
+.status-completed { background: #e3ecfb; color: #3b62b0; }
+.status-dropped { background: #fbe5e3; color: #b3402f; }

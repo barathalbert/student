@@ -11,6 +11,7 @@
   "dependencies": {
     "@base-ui/react": "^1.5.0",
     "@fluritheme/snow-globe": "^2.0.0",
+    "@neondatabase/serverless": "^1.2.2",
     "@vercel/analytics": "1.6.1",
     "better-auth": "^1.7.29",
     "class-variance-authority": "^0.7.1",

@@ -1,11 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import SignOut from "@/components/sign-out";
 import {
   Activity,
   ArrowDownLeft,
-  ArrowRight,
   ArrowUpRight,
   Award,
   BookOpen,
@@ -20,7 +19,6 @@ import {
   LibraryBig,
   Menu,
   MessageSquareText,
-  PanelLeftClose,
   Search,
   Settings,
   Users,
@@ -217,6 +215,16 @@ const pipeline = [
   },
 ];
 
+type Student = {
+  id: number;
+  name: string;
+  course: string;
+  batchTiming: string;
+  syllabusStatus: string | null;
+  testsConducted: number | null;
+  createdAt: string;
+};
+
 function Sidebar({
   active,
   setActive,
@@ -243,9 +251,7 @@ function Sidebar({
             <Leaf size={21} strokeWidth={2.5} />
           </div>
           <div>
-            <div className="brand-name">
-              GreenEFX
-            </div>
+            <div className="brand-name">GreenEFX</div>
             <div className="brand-sub">Admin MANAGEMENT</div>
           </div>
           <button
@@ -467,8 +473,8 @@ function Dashboard({ setActive }: { setActive: (value: string) => void }) {
             </div>
             <button
               className="icon-button"
-              onClick={() => setActive("Courses")}
-              aria-label="View courses"
+              onClick={() => setActive("Students")}
+              aria-label="View students"
             >
               <ArrowUpRight size={17} />
             </button>
@@ -572,6 +578,126 @@ function Dashboard({ setActive }: { setActive: (value: string) => void }) {
   );
 }
 
+function StudentsView() {
+  const [students, setStudents] = useState<Student[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [query, setQuery] = useState("");
+  const [course, setCourse] = useState("All");
+
+  useEffect(() => {
+    fetch("/api/students")
+      .then((r) => {
+        if (!r.ok) throw new Error();
+        return r.json();
+      })
+      .then(setStudents)
+      .catch(() => setError("Could not load student records."))
+      .finally(() => setLoading(false));
+  }, []);
+
+  const courseOptions = [
+    "All",
+    ...Array.from(new Set(students.map((s) => s.course))),
+  ];
+
+  const filtered = students.filter((s) => {
+    const q = query.toLowerCase();
+    const matchesQuery =
+      s.name.toLowerCase().includes(q) ||
+      s.course.toLowerCase().includes(q) ||
+      String(s.id).includes(q);
+    return matchesQuery && (course === "All" || s.course === course);
+  });
+
+  return (
+    <div className="module-view">
+      <div className="eyebrow">
+        <span /> STUDENT RECORDS
+      </div>
+      <h1>
+        Students<span className="heading-dot">.</span>
+      </h1>
+      <p className="module-intro">
+        {loading
+          ? "Loading…"
+          : `${filtered.length} of ${students.length} students shown.`}
+      </p>
+
+      <div className="table-toolbar">
+        <div className="search-box">
+          <Search size={16} />
+          <input
+            placeholder="Search by name, ID or course"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <select value={course} onChange={(e) => setCourse(e.target.value)}>
+          {courseOptions.map((c) => (
+            <option key={c}>{c}</option>
+          ))}
+        </select>
+      </div>
+
+      <div className="card table-card">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Name</th>
+              <th>Course</th>
+              <th>Batch timing</th>
+              <th>Syllabus status</th>
+              <th>Tests</th>
+              <th>Added on</th>
+            </tr>
+          </thead>
+          <tbody>
+            {error && (
+              <tr>
+                <td colSpan={7} className="empty">
+                  {error}
+                </td>
+              </tr>
+            )}
+            {!error && !loading && filtered.length === 0 && (
+              <tr>
+                <td colSpan={7} className="empty">
+                  No students found.
+                </td>
+              </tr>
+            )}
+            {filtered.map((s) => (
+              <tr key={s.id}>
+                <td>{s.id}</td>
+                <td>
+                  <strong>{s.name}</strong>
+                </td>
+                <td>{s.course}</td>
+                <td>{s.batchTiming}</td>
+                <td>
+                  <span
+                    className={`status ${
+                      s.syllabusStatus === "Completed"
+                        ? "status-completed"
+                        : "status-active"
+                    }`}
+                  >
+                    {s.syllabusStatus ?? "—"}
+                  </span>
+                </td>
+                <td>{s.testsConducted ?? "—"}</td>
+                <td>{new Date(s.createdAt).toLocaleDateString("en-IN")}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
 function ModuleView({
   active,
   setActive,
@@ -641,6 +767,8 @@ export default function EduDashboard() {
         <main className="content">
           {active === "Dashboard" ? (
             <Dashboard setActive={setActive} />
+          ) : active === "Students" ? (
+            <StudentsView />
           ) : (
             <ModuleView active={active} setActive={setActive} />
           )}
