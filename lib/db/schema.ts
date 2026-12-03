@@ -48,7 +48,7 @@ export const verification = pgTable("verification", {
   createdAt: timestamp("createdAt").defaultNow(),
   updatedAt: timestamp("updatedAt").defaultNow(),
 });
-export const admins = pgTable("edu360_admins", {
+export const admins = pgTable("GreenEFX_admins", {
   userId: text("userId").primaryKey(),
   createdAt: timestamp("createdAt").notNull().defaultNow(),
 });

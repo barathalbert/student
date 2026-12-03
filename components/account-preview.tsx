@@ -126,7 +126,7 @@ export default function AccountPreview({
           <span className="brand-name">
             <img
               src="https://www.greenefxmedia.com/img/efx.webp"
-              alt="Edu360"
+              alt="GreenEFX"
               width={200}
               height={92}
             />

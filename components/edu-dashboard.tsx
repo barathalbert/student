@@ -363,7 +363,7 @@ function Dashboard({ setActive }: { setActive: (value: string) => void }) {
         </div>
         <p>
           <strong>A little context:</strong> You&apos;re viewing illustrative
-          figures from the GreenEFX Edu360 proposal, not live student records.
+          figures from the GreenEFX GreenEFX proposal, not live student records.
         </p>
         <span>PREVIEW DATA</span>
       </div>
@@ -602,7 +602,7 @@ function ModuleView({
         <div className="card-kicker">PROPOSAL SCOPE</div>
         <h2>A better way to manage {active.toLowerCase()}</h2>
         <p>
-          This module is part of the Edu360 concept. The capabilities below
+          This module is part of the GreenEFX concept. The capabilities below
           describe the proposed scope and are not connected to live data.
         </p>
         <div className="feature-list">

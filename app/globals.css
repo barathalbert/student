@@ -153,7 +153,7 @@ h2,
   text-align: left;
   padding: 10px 11px;
   border-radius: 7px;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
   min-height: 38px;
 }
@@ -231,13 +231,14 @@ h2,
   flex: 1;
 }
 .topbar {
-  height: 65px;
-  border-bottom: 1px solid #ebefea;
+  height: 79px;
+
   background: rgba(255, 255, 255, 0.8);
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: end;
   padding: 0 36px;
+   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
 }
 .top-left,
 .top-right {
@@ -1217,11 +1218,15 @@ h2,
   margin-left: 244px;
   min-width: 0;
   flex: 1;
+  position: relative;
 }
 .learner-content {
-  max-width: 1400px;
+  max-width: 1600px;
   padding: 38px 36px 0;
   margin: auto;
+}
+hr{
+  color: #aaa;
 }
 .learner-account-badge {
   font-size: 9px;
@@ -1760,4 +1765,168 @@ h2,
         animation: none;
         display: none;
     }
+}
+.learner-user{
+   width: 38px;
+  height: 38px;
+  min-width: 38px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+
+  background: linear-gradient(135deg, #146b46, #21a366);
+  color: #fff;
+
+  font-size: 16px;
+  font-weight: 700;
+  text-transform: uppercase;
+  box-shadow: 0 3px 10px rgba(20, 107, 70, 0.2);
+}
+
+.user-menu-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.user-menu-trigger {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #64746a;
+  cursor: pointer;
+}
+
+.user-avatar,
+.dropdown-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #146b46, #25a36b);
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.user-menu-trigger:hover .user-avatar {
+  box-shadow: 0 0 0 4px rgba(20, 107, 70, 0.12);
+}
+
+.rotate-chevron {
+  transform: rotate(180deg);
+}
+
+.user-menu-trigger svg {
+  transition: transform 0.2s ease;
+}
+
+.user-dropdown {
+  position: absolute;
+  top: calc(100% + 13px);
+  right: 0;
+  width: 265px;
+  padding: 12px;
+  background: #fff;
+  border: 1px solid #e8eee9;
+  border-radius: 14px;
+  box-shadow: 0 14px 40px rgba(15, 35, 25, 0.14);
+  z-index: 9999;
+  animation: dropdownFade 0.2s ease;
+}
+
+.user-dropdown-info {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 8px;
+}
+
+.dropdown-avatar {
+  width: 42px;
+  height: 42px;
+  min-width: 42px;
+}
+
+.dropdown-user-details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dropdown-user-details strong {
+  color: #17251e;
+  font-size: 14px;
+}
+
+.dropdown-user-details small {
+  color: #839087;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.dropdown-divider {
+  height: 1px;
+  background: #edf1ed;
+  margin: 10px 0;
+}
+
+.dropdown-account-label {
+  padding: 5px 8px 10px;
+  color: #9aa49d;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 1px;
+}
+
+.dropdown-signout {
+  padding: 5px 0;
+}
+
+/* Adapt the existing SignOut component */
+.dropdown-signout button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 11px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #dc3545;
+  text-align: left;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.dropdown-signout button:hover {
+  background: #fff1f1;
+}
+
+@keyframes dropdownFade {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (max-width: 576px) {
+  .user-dropdown {
+    width: 250px;
+    right: 0;
+  }
 }
