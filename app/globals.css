@@ -287,8 +287,8 @@ h2,
   height: 32px;
 }
 .content {
-  max-width: 1550px;
-  margin: auto;
+  /* max-width: 1550px; */
+  /* margin: auto; */
   padding: 32px 36px 0;
 }
 .page-heading {
@@ -781,8 +781,10 @@ h2,
   margin: 0 6px;
 }
 .module-view {
-  max-width: 850px;
+  /* max-width: 950px; */
   padding-top: 4px;
+  padding-bottom: 30px;
+  max-width: 100%;
 }
 .back-link {
   background: none;
