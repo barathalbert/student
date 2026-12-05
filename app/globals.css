@@ -1954,3 +1954,86 @@ hr{
 .status-active { background: #e1f3e8; color: #27865d; }
 .status-completed { background: #e3ecfb; color: #3b62b0; }
 .status-dropped { background: #fbe5e3; color: #b3402f; }
+/* Append to your global stylesheet (e.g. app/globals.css) */
+.course-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 9px 16px; border-radius: 10px; border: 1px solid #27865d;
+  background: #27865d; color: #fff; font: inherit; font-weight: 600; cursor: pointer;
+}
+.course-btn:hover { background: #1f6f4d; }
+.course-btn:disabled { opacity: .6; cursor: default; }
+.course-btn.ghost { background: transparent; color: #27865d; }
+.course-btn.ghost:hover { background: #eaf0e7; }
+
+.course-grid {
+  display: grid; gap: 18px; margin-top: 18px;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+}
+.course-tile { padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.course-tile h3 { margin: 0; font-size: 1.1rem; }
+.course-tile-top { display: flex; justify-content: space-between; align-items: center; }
+.course-tag {
+  padding: 3px 10px; border-radius: 999px; background: #eaf0e7; color: #27865d;
+  font-size: .78rem; font-weight: 600;
+}
+.course-duration { display: inline-flex; align-items: center; gap: 5px; font-size: .85rem; opacity: .75; }
+
+.course-fee {
+  padding: 12px 14px; border-radius: 12px; background: #eaf0e7;
+}
+.course-fee > div { display: flex; justify-content: space-between; align-items: baseline; }
+.course-fee span { font-size: .85rem; opacity: .75; }
+.course-fee strong { font-size: 1.15rem; }
+.course-fee p { margin: 6px 0 0; font-size: .85rem; opacity: .8; }
+
+.course-parts { display: flex; flex-direction: column; gap: 8px; }
+.course-parts div { display: flex; flex-direction: column; gap: 1px; font-size: .88rem; }
+.course-parts span { opacity: .75; }
+
+.course-empty { padding: 24px; margin-top: 18px; text-align: center; }
+
+.course-form { padding: 20px; margin-top: 18px; }
+.course-form h2 { margin: 0 0 14px; }
+.course-form-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
+.course-form-grid .wide { grid-column: 1 / -1; }
+.course-form label { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; font-weight: 600; }
+.course-form input, .course-form select {
+  padding: 9px 10px; border-radius: 8px; border: 1px solid #c9d6cc; font: inherit; font-weight: 400;
+}
+.course-form-parts { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; align-items: flex-start; }
+.course-form-part { display: grid; gap: 8px; width: 100%; grid-template-columns: 110px 1fr 2fr auto; }
+.course-form-error { color: #b3261e; margin: 12px 0 0; }
+.course-form-actions { display: flex; gap: 10px; margin-top: 16px; }
+@media (max-width: 700px) { .course-form-part { grid-template-columns: 1fr; } }
+.att-tabs .button {
+ margin:10px 10px;
+}
+/* Append to your global stylesheet, after courses.css and attendance.css
+   (the form layout and .course-btn buttons come from courses.css) */
+.enq-section { margin: 22px 0 10px; font-size: 1rem; padding-top: 14px; border-top: 1px solid #dde6df; }
+.enq-section:first-of-type { border-top: 0; padding-top: 0; }
+.enq-group { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; font-size: .9rem; }
+.enq-chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0; }
+.enq-chip {
+  padding: 7px 14px; border-radius: 999px; border: 1px solid #c9d6cc;
+  background: #fff; font: inherit; font-size: .88rem; cursor: pointer;
+}
+.enq-chip:hover { border-color: #27865d; }
+.enq-chip.on { background: #27865d; border-color: #27865d; color: #fff; }
+
+.course-form textarea {
+  padding: 9px 10px; border-radius: 8px; border: 1px solid #c9d6cc;
+  font: inherit; font-weight: 400; resize: vertical;
+}
+.course-form .enq-consent {
+  flex-direction: row; align-items: flex-start; gap: 10px; font-weight: 400; margin-top: 6px;
+}
+.course-form .enq-consent input { margin-top: 4px; }
+
+.enq-view-btn { padding: 5px 12px; font-size: .85rem; }
+.enq-details {
+  display: grid; gap: 12px 24px; padding: 6px 4px;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+.enq-details div { display: flex; flex-direction: column; gap: 2px; font-size: .88rem; }
+.enq-details span { opacity: .7; font-size: .8rem; }

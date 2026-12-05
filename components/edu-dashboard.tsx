@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import SignOut from "@/components/sign-out";
 import {
   Activity,
@@ -209,6 +209,169 @@ function useStudents() {
   return { students, loading, error };
 }
 
+type CoursePart = {
+  label: string;
+  title: string | null;
+  topics: string[];
+};
+
+type Course = {
+  id: number;
+  name: string;
+  category: string;
+  duration: string;
+  fee: number | null;
+  feeNote: string | null;
+  parts: CoursePart[];
+};
+
+// Courses (with parts and fees) from the database; reload() refetches
+function useCourses() {
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    fetch("/api/courses")
+      .then((r) => {
+        if (!r.ok) throw new Error();
+        return r.json();
+      })
+      .then((data) => {
+        setCourses(data);
+        setError("");
+      })
+      .catch(() => setError("Could not load courses."))
+      .finally(() => setLoading(false));
+  }, [version]);
+
+  return { courses, loading, error, reload: () => setVersion((v) => v + 1) };
+}
+
+type AttendanceStatus = "Present" | "Absent" | "Late" | "Leave";
+const ATTENDANCE_STATUSES: AttendanceStatus[] = [
+  "Present",
+  "Absent",
+  "Late",
+  "Leave",
+];
+
+type AttendanceRecord = {
+  id: number;
+  studentId: number;
+  date: string; // YYYY-MM-DD
+  status: AttendanceStatus;
+  note: string | null;
+};
+
+function todayStr() {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+// 2026-12-04 -> 04/12/2026
+function fmtDate(value: string) {
+  return value.split("-").reverse().join("/");
+}
+
+// Mon-Sat days in a month (Sundays are holidays), like the attendance sheet
+function workingDaysIn(month: string) {
+  const [y, m] = month.split("-").map(Number);
+  const total = new Date(y, m, 0).getDate();
+  let count = 0;
+  for (let d = 1; d <= total; d++) {
+    if (new Date(y, m - 1, d).getDay() !== 0) count++;
+  }
+  return count;
+}
+
+// Attendance records for one month (YYYY-MM); reload() refetches
+function useAttendance(month: string) {
+  const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    setLoading(true);
+    fetch(`/api/attendance?month=${month}`)
+      .then((r) => {
+        if (!r.ok) throw new Error();
+        return r.json();
+      })
+      .then((data) => {
+        setRecords(data);
+        setError("");
+      })
+      .catch(() => setError("Could not load attendance."))
+      .finally(() => setLoading(false));
+  }, [month, version]);
+
+  return { records, loading, error, reload: () => setVersion((v) => v + 1) };
+}
+
+type Enquiry = {
+  id: number;
+  enquiryNo: string;
+  enquiryDate: string;
+  studentName: string;
+  dateOfBirth: string | null;
+  age: number | null;
+  mobile: string;
+  whatsapp: string | null;
+  email: string | null;
+  guardianName: string | null;
+  guardianMobile: string | null;
+  address: string | null;
+  city: string | null;
+  pinCode: string | null;
+  qualification: string | null;
+  institution: string | null;
+  currentYear: string | null;
+  courses: string[];
+  knowledgeLevel: string | null;
+  softwareKnown: string | null;
+  hasComputer: boolean | null;
+  trainingMode: string | null;
+  preferredBatch: string | null;
+  preferredDays: string | null;
+  courseDuration: string | null;
+  expectedJoining: string | null;
+  purposes: string[];
+  sources: string[];
+  referredBy: string | null;
+  additionalRequirements: string | null;
+  consent: boolean;
+  createdAt: string;
+};
+
+// Student enquiry forms from the database; reload() refetches
+function useStudentEnquiries() {
+  const [rows, setRows] = useState<Enquiry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    fetch("/api/enquiries/forms")
+      .then((r) => {
+        if (!r.ok) throw new Error();
+        return r.json();
+      })
+      .then((data) => {
+        setRows(data);
+        setError("");
+      })
+      .catch(() => setError("Could not load enquiries."))
+      .finally(() => setLoading(false));
+  }, [version]);
+
+  return { rows, loading, error, reload: () => setVersion((v) => v + 1) };
+}
+
 // ---------- Year / Month / Date filter ----------
 const MONTH_NAMES = [
   "January",
@@ -255,7 +418,7 @@ function useDateFilter<T>(rows: T[], getDate: (row: T) => unknown) {
 
   const years = Array.from(new Set(all.map((p) => p.y))).sort((a, b) => b - a);
   const months = Array.from(
-    new Set(all.filter((p) => year === "All" || p.y === +year).map((p) => p.m))
+    new Set(all.filter((p) => year === "All" || p.y === +year).map((p) => p.m)),
   ).sort((a, b) => a - b);
   const days = Array.from(
     new Set(
@@ -263,10 +426,10 @@ function useDateFilter<T>(rows: T[], getDate: (row: T) => unknown) {
         .filter(
           (p) =>
             (year === "All" || p.y === +year) &&
-            (month === "All" || p.m === +month)
+            (month === "All" || p.m === +month),
         )
-        .map((p) => p.d)
-    )
+        .map((p) => p.d),
+    ),
   ).sort((a, b) => a - b);
 
   const isFiltered = year !== "All" || month !== "All" || day !== "All";
@@ -348,7 +511,7 @@ function useDateFilter<T>(rows: T[], getDate: (row: T) => unknown) {
 function findDateKey(rows: Record<string, unknown>[]) {
   if (!rows.length) return null;
   const candidates = Object.keys(rows[0]).filter((k) =>
-    rows.some((r) => getDateParts(r[k]) !== null)
+    rows.some((r) => getDateParts(r[k]) !== null),
   );
   return (
     candidates.find((k) => /date|created|added|enquir/i.test(k)) ??
@@ -372,7 +535,7 @@ function useEnquiries() {
       })
       .then(setRows)
       .catch((e: Error) =>
-        setError(`Could not load records. ${e.message ?? ""}`.trim())
+        setError(`Could not load records. ${e.message ?? ""}`.trim()),
       )
       .finally(() => setLoading(false));
   }, []);
@@ -506,7 +669,7 @@ function Dashboard({
 }) {
   // "Active" = syllabus not yet completed. Change this rule if you define it differently.
   const activeStudents = students.filter(
-    (s) => s.syllabusStatus !== "Completed"
+    (s) => s.syllabusStatus !== "Completed",
   );
   const activeCount = activeStudents.length;
   const completedCount = students.length - activeCount;
@@ -534,8 +697,8 @@ function Dashboard({
   const chartMax = Math.max(
     5,
     Math.ceil(
-      Math.max(...monthly.map((m) => Math.max(m.enquiries, m.admissions))) / 5
-    ) * 5
+      Math.max(...monthly.map((m) => Math.max(m.enquiries, m.admissions))) / 5,
+    ) * 5,
   );
   const enquiryTotal = enquiriesLoading ? "…" : String(enquiries.length);
   const admissionsLatest = loading ? "…" : String(latest.admissions);
@@ -556,7 +719,7 @@ function Dashboard({
   // Students by course (live)
   const counts = new Map<string, number>();
   activeStudents.forEach((s) =>
-    counts.set(s.course, (counts.get(s.course) ?? 0) + 1)
+    counts.set(s.course, (counts.get(s.course) ?? 0) + 1),
   );
   const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
   const otherCount = sorted.slice(4).reduce((sum, [, n]) => sum + n, 0);
@@ -703,7 +866,9 @@ function Dashboard({
                       />
                       <div
                         className="bar bar-light"
-                        style={{ height: `${(m.admissions / chartMax) * 100}%` }}
+                        style={{
+                          height: `${(m.admissions / chartMax) * 100}%`,
+                        }}
                         title={`${m.admissions} admissions`}
                       />
                     </div>
@@ -1069,49 +1234,229 @@ function RecordsView({
   );
 }
 
-// All courses, with details worked out from the student records
+type PartDraft = { label: string; title: string; topics: string };
+
+// Form for adding a new course (details, fee and syllabus parts)
+function AddCourseForm({
+  course,
+  onSaved,
+  onCancel,
+}: {
+  course?: Course; // when given, the form edits this course
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(course?.name ?? "");
+  const [category, setCategory] = useState(course?.category ?? "Diploma");
+  const [duration, setDuration] = useState(course?.duration ?? "");
+  const [fee, setFee] = useState(course?.fee != null ? String(course.fee) : "");
+  const [feeNote, setFeeNote] = useState(course?.feeNote ?? "");
+  const [parts, setParts] = useState<PartDraft[]>(
+    course?.parts.length
+      ? course.parts.map((p) => ({
+          label: p.label,
+          title: p.title ?? "",
+          topics: p.topics.join(", "),
+        }))
+      : [{ label: "", title: "", topics: "" }],
+  );
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  const updatePart = (i: number, patch: Partial<PartDraft>) =>
+    setParts((list) => list.map((p, n) => (n === i ? { ...p, ...patch } : p)));
+
+  const save = async () => {
+    if (!name.trim() || !duration.trim()) {
+      setFormError("Enter a course name and a duration.");
+      return;
+    }
+    if (fee.trim() && !(Number(fee) >= 0)) {
+      setFormError("Fee must be a number.");
+      return;
+    }
+    setSaving(true);
+    setFormError("");
+    try {
+      const res = await fetch(
+        course ? `/api/courses/${course.id}` : "/api/courses",
+        {
+          method: course ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: name.trim(),
+            category,
+            duration: duration.trim(),
+            fee: fee.trim() ? Number(fee) : null,
+            feeNote: feeNote.trim() || null,
+            parts: parts
+              .filter(
+                (p) => p.label.trim() || p.title.trim() || p.topics.trim(),
+              )
+              .map((p, i) => ({
+                label: p.label.trim() || `Part ${i + 1}`,
+                title: p.title.trim() || null,
+                topics: p.topics
+                  .split(",")
+                  .map((t) => t.trim())
+                  .filter(Boolean),
+              })),
+          }),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error ?? "Could not save the course.");
+      onSaved();
+    } catch (e) {
+      setFormError((e as Error).message);
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="card course-form">
+      <h2>{course ? "Edit course" : "Add a course"}</h2>
+      <div className="course-form-grid">
+        <label>
+          Course name
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Diploma in Animation"
+          />
+        </label>
+        <label>
+          Type
+          <select
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          >
+            <option>Diploma</option>
+            <option>Short course</option>
+            <option>Certificate</option>
+          </select>
+        </label>
+        <label>
+          Duration
+          <input
+            value={duration}
+            onChange={(e) => setDuration(e.target.value)}
+            placeholder="4-6 Months"
+          />
+        </label>
+        <label>
+          Total fee (₹)
+          <input
+            type="number"
+            min="0"
+            value={fee}
+            onChange={(e) => setFee(e.target.value)}
+            placeholder="25000"
+          />
+        </label>
+        <label className="wide">
+          Fee structure
+          <input
+            value={feeNote}
+            onChange={(e) => setFeeNote(e.target.value)}
+            placeholder="₹5,000 at admission, then 4 monthly instalments"
+          />
+        </label>
+      </div>
+
+      <div className="course-form-parts">
+        <strong>Syllabus parts</strong>
+        {parts.map((p, i) => (
+          <div className="course-form-part" key={i}>
+            <input
+              value={p.label}
+              onChange={(e) => updatePart(i, { label: e.target.value })}
+              placeholder={`Part ${i + 1}`}
+              aria-label="Part label"
+            />
+            <input
+              value={p.title}
+              onChange={(e) => updatePart(i, { title: e.target.value })}
+              placeholder="Heading (optional)"
+              aria-label="Part heading"
+            />
+            <input
+              value={p.topics}
+              onChange={(e) => updatePart(i, { topics: e.target.value })}
+              placeholder="Topics, separated by commas"
+              aria-label="Part topics"
+            />
+            {parts.length > 1 && (
+              <button
+                type="button"
+                className="course-btn ghost"
+                onClick={() => setParts((l) => l.filter((_, n) => n !== i))}
+                aria-label="Remove part"
+              >
+                <X size={15} />
+              </button>
+            )}
+          </div>
+        ))}
+        <button
+          type="button"
+          className="course-btn ghost"
+          onClick={() =>
+            setParts((l) => [...l, { label: "", title: "", topics: "" }])
+          }
+        >
+          + Add part
+        </button>
+      </div>
+
+      {formError && <p className="course-form-error">{formError}</p>}
+      <div className="course-form-actions">
+        <button
+          type="button"
+          className="course-btn"
+          onClick={save}
+          disabled={saving}
+        >
+          {saving ? "Saving…" : course ? "Update course" : "Save course"}
+        </button>
+        <button
+          type="button"
+          className="course-btn ghost"
+          onClick={onCancel}
+          disabled={saving}
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Course catalogue as cards, read from the database
 function CoursesView({
-  students,
+  courses,
   loading,
   error,
+  onAdded,
 }: {
-  students: Student[];
+  courses: Course[];
   loading: boolean;
   error: string;
+  onAdded: () => void;
 }) {
   const [query, setQuery] = useState("");
+  const [showForm, setShowForm] = useState(false);
+  const [editing, setEditing] = useState<Course | null>(null);
 
-  const grouped = new Map<string, Student[]>();
-  students.forEach((s) => {
-    const name = s.course?.trim() || "Unassigned";
-    grouped.set(name, [...(grouped.get(name) ?? []), s]);
-  });
-
-  const courseList = [...grouped.entries()]
-    .map(([name, list]) => {
-      const completed = list.filter(
-        (s) => s.syllabusStatus === "Completed"
-      ).length;
-      const latest = list
-        .map((s) => new Date(s.createdAt).getTime())
-        .filter((t) => !Number.isNaN(t))
-        .sort((a, b) => b - a)[0];
-      return {
-        name,
-        total: list.length,
-        active: list.length - completed,
-        completed,
-        timings: Array.from(
-          new Set(list.map((s) => s.batchTiming).filter(Boolean))
-        ),
-        tests: list.reduce((sum, s) => sum + (s.testsConducted ?? 0), 0),
-        latest: latest ? new Date(latest).toLocaleDateString("en-IN") : "—",
-      };
-    })
-    .sort((a, b) => b.total - a.total);
-
-  const filtered = courseList.filter((c) =>
-    c.name.toLowerCase().includes(query.toLowerCase())
+  const q = query.toLowerCase();
+  const filtered = courses.filter(
+    (c) =>
+      c.name.toLowerCase().includes(q) ||
+      c.parts.some(
+        (p) =>
+          (p.title ?? "").toLowerCase().includes(q) ||
+          p.topics.some((t) => t.toLowerCase().includes(q)),
+      ),
   );
 
   return (
@@ -1125,14 +1470,1591 @@ function CoursesView({
       <p className="module-intro">
         {loading
           ? "Loading…"
-          : `${filtered.length} of ${courseList.length} courses shown.`}
+          : `${filtered.length} of ${courses.length} courses shown.`}
       </p>
 
       <div className="table-toolbar">
         <div className="search-box">
           <Search size={16} />
           <input
-            placeholder="Search courses"
+            placeholder="Search by course, part or topic"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <button
+          type="button"
+          className="course-btn"
+          onClick={() => {
+            setEditing(null);
+            setShowForm((v) => !v);
+          }}
+        >
+          {showForm ? "Close" : "+ Add course"}
+        </button>
+      </div>
+
+      {(showForm || editing) && (
+        <AddCourseForm
+          key={editing?.id ?? "new"}
+          course={editing ?? undefined}
+          onCancel={() => {
+            setShowForm(false);
+            setEditing(null);
+          }}
+          onSaved={() => {
+            setShowForm(false);
+            setEditing(null);
+            onAdded();
+          }}
+        />
+      )}
+
+      {error && <div className="card course-empty">{error}</div>}
+      {!error && !loading && filtered.length === 0 && (
+        <div className="card course-empty">No courses found.</div>
+      )}
+
+      <div className="course-grid">
+        {filtered.map((c) => (
+          <article className="card course-tile" key={c.id}>
+            <div className="course-tile-top">
+              <span className="course-tag">{c.category}</span>
+              <span className="course-duration">
+                <CalendarDays size={14} /> {c.duration}
+              </span>
+            </div>
+            <h3>{c.name}</h3>
+
+            <div className="course-fee">
+              <div>
+                <span>Total fee</span>
+                <strong>{c.fee != null ? rupee(c.fee) : "Not set"}</strong>
+              </div>
+              {c.feeNote && <p>{c.feeNote}</p>}
+            </div>
+
+            <div className="course-parts">
+              {c.parts.map((p) => (
+                <div key={p.label}>
+                  <b>
+                    {p.label}
+                    {p.title ? ` – ${p.title}` : ""}
+                  </b>
+                  {p.topics.length > 0 && <span>{p.topics.join(", ")}</span>}
+                </div>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              className="course-btn ghost"
+              style={{ alignSelf: "flex-start", marginTop: "auto" }}
+              onClick={() => {
+                setShowForm(false);
+                setEditing(c);
+                window.scrollTo({ top: 0, behavior: "smooth" });
+              }}
+            >
+              Edit
+            </button>
+          </article>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+type DayDraft = { status: AttendanceStatus | ""; note: string };
+
+// Attendance: mark a day, edit / delete records, and a monthly summary
+function AttendanceView({
+  students,
+  studentsLoading,
+  studentsError,
+}: {
+  students: Student[];
+  studentsLoading: boolean;
+  studentsError: string;
+}) {
+  const [tab, setTab] = useState<"day" | "records" | "summary">("day");
+  const [date, setDate] = useState(todayStr());
+  const [month, setMonth] = useState(todayStr().slice(0, 7));
+  const [query, setQuery] = useState("");
+  const [batch, setBatch] = useState("All");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [draft, setDraft] = useState<Record<number, DayDraft>>({});
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [edit, setEdit] = useState<{
+    date: string;
+    status: AttendanceStatus;
+    note: string;
+  }>({ date: "", status: "Present", note: "" });
+
+  const safeDate = date || todayStr();
+  const safeMonth = month || todayStr().slice(0, 7);
+  const viewMonth = tab === "day" ? safeDate.slice(0, 7) : safeMonth;
+  const att = useAttendance(viewMonth);
+
+  const [vy, vm] = viewMonth.split("-").map(Number);
+  const monthLabel = `${MONTH_NAMES[vm - 1]} ${vy}`;
+
+  const byId = new Map(students.map((s) => [s.id, s] as const));
+  const batches = [
+    "All",
+    ...Array.from(new Set(students.map((s) => s.batchTiming).filter(Boolean))),
+  ];
+  const q = query.toLowerCase();
+  const matchesStudent = (s: Student) =>
+    (!q ||
+      s.name.toLowerCase().includes(q) ||
+      s.course.toLowerCase().includes(q)) &&
+    (batch === "All" || s.batchTiming === batch);
+
+  const headers = { "Content-Type": "application/json" };
+
+  // ----- Mark a day -----
+  const dayStudents = students.filter(matchesStudent);
+  const dayRecords = new Map(
+    att.records
+      .filter((r) => r.date === safeDate)
+      .map((r) => [r.studentId, r] as const),
+  );
+  const existingFor = (id: number): DayDraft => ({
+    status: dayRecords.get(id)?.status ?? "",
+    note: dayRecords.get(id)?.note ?? "",
+  });
+  const valueFor = (id: number): DayDraft => draft[id] ?? existingFor(id);
+  const setRow = (id: number, patch: Partial<DayDraft>) =>
+    setDraft((d) => ({
+      ...d,
+      [id]: { ...(d[id] ?? existingFor(id)), ...patch },
+    }));
+
+  const markAllPresent = () =>
+    setDraft((d) => {
+      const next = { ...d };
+      dayStudents.forEach((s) => {
+        next[s.id] = { ...(d[s.id] ?? existingFor(s.id)), status: "Present" };
+      });
+      return next;
+    });
+
+  const saveDay = async () => {
+    const rows = Object.entries(draft)
+      .filter(([, v]) => v.status !== "")
+      .map(([id, v]) => ({
+        studentId: Number(id),
+        status: v.status,
+        note: v.note.trim() || null,
+      }));
+    if (!rows.length) {
+      setMessage(
+        "Nothing to save yet. Choose a status for at least one student.",
+      );
+      return;
+    }
+    setSaving(true);
+    setMessage("");
+    try {
+      const res = await fetch("/api/attendance", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ date: safeDate, records: rows }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error ?? "Could not save attendance.");
+      setDraft({});
+      setMessage(`Saved ${rows.length} records for ${fmtDate(safeDate)}.`);
+      att.reload();
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // ----- Records: edit / update / delete -----
+  const recordRows = att.records
+    .filter((r) => {
+      const name = byId.get(r.studentId)?.name ?? `Student ${r.studentId}`;
+      return (
+        (!q || name.toLowerCase().includes(q)) &&
+        (statusFilter === "All" || r.status === statusFilter)
+      );
+    })
+    .sort(
+      (a, b) =>
+        b.date.localeCompare(a.date) ||
+        (byId.get(a.studentId)?.name ?? "").localeCompare(
+          byId.get(b.studentId)?.name ?? "",
+        ),
+    );
+
+  const startEdit = (r: AttendanceRecord) => {
+    setEditingId(r.id);
+    setEdit({ date: r.date, status: r.status, note: r.note ?? "" });
+    setMessage("");
+  };
+
+  const saveEdit = async (id: number) => {
+    setSaving(true);
+    setMessage("");
+    try {
+      const res = await fetch(`/api/attendance/${id}`, {
+        method: "PUT",
+        headers,
+        body: JSON.stringify({
+          date: edit.date,
+          status: edit.status,
+          note: edit.note.trim() || null,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok)
+        throw new Error(data?.error ?? "Could not update the record.");
+      setEditingId(null);
+      setMessage("Record updated.");
+      att.reload();
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const removeRecord = async (id: number) => {
+    if (!window.confirm("Delete this attendance record?")) return;
+    setMessage("");
+    try {
+      const res = await fetch(`/api/attendance/${id}`, { method: "DELETE" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok)
+        throw new Error(data?.error ?? "Could not delete the record.");
+      setMessage("Record deleted.");
+      att.reload();
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  };
+
+  // ----- Monthly summary -----
+  const workingDays = workingDaysIn(viewMonth);
+  const summary = students
+    .filter(matchesStudent)
+    .map((s) => {
+      const mine = att.records.filter((r) => r.studentId === s.id);
+      const count = (st: AttendanceStatus) =>
+        mine.filter((r) => r.status === st).length;
+      const present = count("Present");
+      const late = count("Late");
+      return {
+        s,
+        present,
+        late,
+        absent: count("Absent"),
+        leave: count("Leave"),
+        pct: workingDays ? ((present + late) / workingDays) * 100 : 0,
+      };
+    })
+    .sort((a, b) => a.s.name.localeCompare(b.s.name));
+
+  const busy = studentsLoading || att.loading;
+  const loadError = studentsError || att.error;
+
+  return (
+    <div className="module-view">
+      <div className="eyebrow">
+        <span /> ATTENDANCE RECORDS
+      </div>
+      <h1>
+        Attendance<span className="heading-dot">.</span>
+      </h1>
+      <p className="module-intro">
+        {busy
+          ? "Loading…"
+          : `${students.length} students · ${att.records.length} records in ${monthLabel}.`}
+      </p>
+
+      <div className="att-tabs">
+        {(
+          [
+            ["day", "Mark attendance"],
+            ["records", "Records"],
+            ["summary", "Monthly summary"],
+          ] as const
+        ).map(([key, label]) => (
+          <button
+            key={key}
+            type="button"
+            className={`course-btn ${tab === key ? "" : "ghost"}`}
+            onClick={() => {
+              setTab(key);
+              setMessage("");
+              setEditingId(null);
+            }}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      <div className="table-toolbar">
+        {tab === "day" ? (
+          <input
+            type="date"
+            aria-label="Attendance date"
+            value={date}
+            onChange={(e) => {
+              setDate(e.target.value);
+              setDraft({});
+              setMessage("");
+            }}
+          />
+        ) : (
+          <input
+            type="month"
+            aria-label="Month"
+            value={month}
+            onChange={(e) => setMonth(e.target.value)}
+          />
+        )}
+        <div className="search-box">
+          <Search size={16} />
+          <input
+            placeholder="Search by student or course"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        {tab !== "records" && (
+          <select
+            aria-label="Filter by batch"
+            value={batch}
+            onChange={(e) => setBatch(e.target.value)}
+          >
+            {batches.map((b) => (
+              <option key={b} value={b}>
+                {b === "All" ? "All batches" : b}
+              </option>
+            ))}
+          </select>
+        )}
+        {tab === "records" && (
+          <select
+            aria-label="Filter by status"
+            value={statusFilter}
+            onChange={(e) => setStatusFilter(e.target.value)}
+          >
+            <option value="All">All statuses</option>
+            {ATTENDANCE_STATUSES.map((st) => (
+              <option key={st}>{st}</option>
+            ))}
+          </select>
+        )}
+        {tab === "day" && (
+          <>
+            <button
+              type="button"
+              className="course-btn ghost"
+              onClick={markAllPresent}
+            >
+              Mark all present
+            </button>
+            <button
+              type="button"
+              className="course-btn"
+              onClick={saveDay}
+              disabled={saving}
+            >
+              {saving ? "Saving…" : "Save attendance"}
+            </button>
+          </>
+        )}
+      </div>
+
+      {message && <p className="att-message">{message}</p>}
+
+      <div className="card table-card">
+        {tab === "day" && (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Student</th>
+                <th>Course</th>
+                <th>Batch timing</th>
+                <th>Status</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loadError && (
+                <tr>
+                  <td colSpan={5} className="empty">
+                    {loadError}
+                  </td>
+                </tr>
+              )}
+              {!loadError && !busy && dayStudents.length === 0 && (
+                <tr>
+                  <td colSpan={5} className="empty">
+                    No students found.
+                  </td>
+                </tr>
+              )}
+              {dayStudents.map((s) => {
+                const v = valueFor(s.id);
+                return (
+                  <tr key={s.id}>
+                    <td>
+                      <strong>{s.name}</strong>
+                    </td>
+                    <td>{s.course}</td>
+                    <td>{s.batchTiming}</td>
+                    <td>
+                      <select
+                        aria-label={`Status for ${s.name}`}
+                        value={v.status}
+                        onChange={(e) =>
+                          setRow(s.id, {
+                            status: e.target.value as AttendanceStatus | "",
+                          })
+                        }
+                      >
+                        <option value="">Not marked</option>
+                        {ATTENDANCE_STATUSES.map((st) => (
+                          <option key={st}>{st}</option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
+                      <input
+                        className="att-note"
+                        aria-label={`Note for ${s.name}`}
+                        value={v.note}
+                        placeholder="Optional"
+                        onChange={(e) => setRow(s.id, { note: e.target.value })}
+                      />
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+
+        {tab === "records" && (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Student</th>
+                <th>Course</th>
+                <th>Batch timing</th>
+                <th>Status</th>
+                <th>Note</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loadError && (
+                <tr>
+                  <td colSpan={7} className="empty">
+                    {loadError}
+                  </td>
+                </tr>
+              )}
+              {!loadError && !busy && recordRows.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="empty">
+                    No attendance records for {monthLabel}.
+                  </td>
+                </tr>
+              )}
+              {recordRows.map((r) => {
+                const s = byId.get(r.studentId);
+                const editing = editingId === r.id;
+                return (
+                  <tr key={r.id}>
+                    <td>
+                      {editing ? (
+                        <input
+                          type="date"
+                          value={edit.date}
+                          onChange={(e) =>
+                            setEdit((x) => ({ ...x, date: e.target.value }))
+                          }
+                        />
+                      ) : (
+                        fmtDate(r.date)
+                      )}
+                    </td>
+                    <td>
+                      <strong>{s?.name ?? `Student ${r.studentId}`}</strong>
+                    </td>
+                    <td>{s?.course ?? "—"}</td>
+                    <td>{s?.batchTiming ?? "—"}</td>
+                    <td>
+                      {editing ? (
+                        <select
+                          value={edit.status}
+                          onChange={(e) =>
+                            setEdit((x) => ({
+                              ...x,
+                              status: e.target.value as AttendanceStatus,
+                            }))
+                          }
+                        >
+                          {ATTENDANCE_STATUSES.map((st) => (
+                            <option key={st}>{st}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <span className={`att-pill att-${r.status}`}>
+                          {r.status}
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      {editing ? (
+                        <input
+                          className="att-note"
+                          value={edit.note}
+                          onChange={(e) =>
+                            setEdit((x) => ({ ...x, note: e.target.value }))
+                          }
+                        />
+                      ) : (
+                        r.note || "—"
+                      )}
+                    </td>
+                    <td>
+                      <div className="att-actions">
+                        {editing ? (
+                          <>
+                            <button
+                              type="button"
+                              className="course-btn"
+                              disabled={saving || !edit.date}
+                              onClick={() => saveEdit(r.id)}
+                            >
+                              Update
+                            </button>
+                            <button
+                              type="button"
+                              className="course-btn ghost"
+                              onClick={() => setEditingId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="course-btn ghost"
+                              onClick={() => startEdit(r)}
+                            >
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="course-btn ghost att-danger"
+                              onClick={() => removeRecord(r.id)}
+                            >
+                              Delete
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        )}
+
+        {tab === "summary" && (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Student</th>
+                <th>Course</th>
+                <th>Batch timing</th>
+                <th>Present</th>
+                <th>Late</th>
+                <th>Absent</th>
+                <th>Leave</th>
+                <th>Attendance %</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loadError && (
+                <tr>
+                  <td colSpan={8} className="empty">
+                    {loadError}
+                  </td>
+                </tr>
+              )}
+              {!loadError && !busy && summary.length === 0 && (
+                <tr>
+                  <td colSpan={8} className="empty">
+                    No students found.
+                  </td>
+                </tr>
+              )}
+              {summary.map((row) => (
+                <tr key={row.s.id}>
+                  <td>
+                    <strong>{row.s.name}</strong>
+                  </td>
+                  <td>{row.s.course}</td>
+                  <td>{row.s.batchTiming}</td>
+                  <td>{row.present}</td>
+                  <td>{row.late}</td>
+                  <td>{row.absent}</td>
+                  <td>{row.leave}</td>
+                  <td>{row.pct.toFixed(1)}%</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+
+      {tab === "summary" && (
+        <p className="att-message">
+          Attendance % = (Present + Late) ÷ {workingDays} working days in{" "}
+          {monthLabel} (Monday to Saturday).
+        </p>
+      )}
+    </div>
+  );
+}
+
+const ENQ_QUALIFICATIONS = [
+  "School Student",
+  "10th Completed",
+  "12th Completed",
+  "Diploma",
+  "Undergraduate",
+  "Postgraduate",
+  "Working Professional",
+  "Other",
+];
+
+const ENQ_COURSE_GROUPS = [
+  {
+    title: "Computer Education",
+    items: [
+      "Basic Computer Course",
+      "Diploma in Computer Applications (DCA)",
+      "MS Office",
+      "Desktop Publishing (DTP)",
+    ],
+  },
+  {
+    title: "Graphics, Animation & Visual Effects",
+    items: [
+      "Graphic Design",
+      "2D Animation",
+      "3D Modeling & Animation",
+      "Visual Effects (VFX)",
+      "Video Editing",
+      "Unreal Engine",
+      "3D Modeling & 3D Printing",
+    ],
+  },
+  {
+    title: "Digital Marketing & Artificial Intelligence",
+    items: [
+      "Digital Marketing",
+      "Social Media Marketing & Digital Ads",
+      "AI-Powered Content Creation",
+      "AI Video Production",
+      "Other",
+    ],
+  },
+];
+
+const ENQ_LEVELS = ["Beginner", "Intermediate", "Advanced"];
+const ENQ_MODES = ["Classroom", "Online", "Hybrid"];
+const ENQ_BATCHES = ["Morning", "Afternoon", "Evening"];
+const ENQ_DAYS = ["Weekdays", "Weekends"];
+const ENQ_DURATIONS = ["1 Month", "3 Months", "6 Months", "Other"];
+const ENQ_PURPOSES = [
+  "Career Development",
+  "Job Opportunity",
+  "Higher Education",
+  "Freelancing",
+  "Business Development",
+  "Personal Skill Development",
+  "Other",
+];
+const ENQ_SOURCES = [
+  "Instagram",
+  "Facebook",
+  "YouTube",
+  "Google Search",
+  "Website",
+  "WhatsApp",
+  "Friends / Relatives",
+  "School / College",
+  "Advertisement",
+  "Walk-in",
+  "Referral",
+];
+
+type EnquiryDraft = {
+  enquiryDate: string;
+  studentName: string;
+  dateOfBirth: string;
+  age: string;
+  mobile: string;
+  whatsapp: string;
+  email: string;
+  guardianName: string;
+  guardianMobile: string;
+  address: string;
+  city: string;
+  pinCode: string;
+  qualification: string;
+  qualificationOther: string;
+  institution: string;
+  currentYear: string;
+  courses: string[];
+  courseOther: string;
+  knowledgeLevel: string;
+  softwareKnown: string;
+  hasComputer: string;
+  trainingMode: string;
+  preferredBatch: string;
+  preferredDays: string;
+  courseDuration: string;
+  durationOther: string;
+  expectedJoining: string;
+  purposes: string[];
+  purposeOther: string;
+  sources: string[];
+  referredBy: string;
+  additionalRequirements: string;
+  consent: boolean;
+};
+
+const emptyEnquiry = (): EnquiryDraft => ({
+  enquiryDate: todayStr(),
+  studentName: "",
+  dateOfBirth: "",
+  age: "",
+  mobile: "",
+  whatsapp: "",
+  email: "",
+  guardianName: "",
+  guardianMobile: "",
+  address: "",
+  city: "",
+  pinCode: "",
+  qualification: "",
+  qualificationOther: "",
+  institution: "",
+  currentYear: "",
+  courses: [],
+  courseOther: "",
+  knowledgeLevel: "",
+  softwareKnown: "",
+  hasComputer: "",
+  trainingMode: "",
+  preferredBatch: "",
+  preferredDays: "",
+  courseDuration: "",
+  durationOther: "",
+  expectedJoining: "",
+  purposes: [],
+  purposeOther: "",
+  sources: [],
+  referredBy: "",
+  additionalRequirements: "",
+  consent: false,
+});
+
+function ageFromDob(dob: string) {
+  const b = new Date(dob);
+  if (!dob || Number.isNaN(b.getTime())) return "";
+  const n = new Date();
+  let age = n.getFullYear() - b.getFullYear();
+  const m = n.getMonth() - b.getMonth();
+  if (m < 0 || (m === 0 && n.getDate() < b.getDate())) age--;
+  return age >= 0 ? String(age) : "";
+}
+
+// "Other" + typed text -> "Other: typed text"
+function withOther(list: string[], other: string) {
+  return list.map((x) =>
+    x === "Other" ? (other.trim() ? `Other: ${other.trim()}` : "Other") : x,
+  );
+}
+
+function ChipGroup({
+  options,
+  selected,
+  onToggle,
+}: {
+  options: string[];
+  selected: string[];
+  onToggle: (option: string) => void;
+}) {
+  return (
+    <div className="enq-chips">
+      {options.map((o) => (
+        <button
+          type="button"
+          key={o}
+          className={`enq-chip ${selected.includes(o) ? "on" : ""}`}
+          aria-pressed={selected.includes(o)}
+          onClick={() => onToggle(o)}
+        >
+          {o}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// The student enquiry form, saved to the database
+function EnquiryForm({
+  onSaved,
+  onCancel,
+}: {
+  onSaved: (enquiryNo: string) => void;
+  onCancel: () => void;
+}) {
+  const [f, setF] = useState<EnquiryDraft>(emptyEnquiry);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  const set = (patch: Partial<EnquiryDraft>) =>
+    setF((x) => ({ ...x, ...patch }));
+  const toggle = (key: "courses" | "purposes" | "sources", option: string) =>
+    setF((x) => ({
+      ...x,
+      [key]: x[key].includes(option)
+        ? x[key].filter((v) => v !== option)
+        : [...x[key], option],
+    }));
+  const pick = (
+    key:
+      | "qualification"
+      | "knowledgeLevel"
+      | "hasComputer"
+      | "trainingMode"
+      | "preferredBatch"
+      | "preferredDays"
+      | "courseDuration",
+    option: string,
+  ) => setF((x) => ({ ...x, [key]: x[key] === option ? "" : option }));
+
+  const text = (v: string) => v.trim() || null;
+
+  const save = async () => {
+    if (!f.studentName.trim()) return setFormError("Enter the student name.");
+    if (f.mobile.replace(/\D/g, "").length < 10)
+      return setFormError("Enter a valid mobile number (10 digits).");
+    if (!f.consent)
+      return setFormError("Tick the student consent box to save the enquiry.");
+
+    setSaving(true);
+    setFormError("");
+    try {
+      const res = await fetch("/api/enquiries/forms", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          enquiryDate: f.enquiryDate || todayStr(),
+          studentName: f.studentName.trim(),
+          dateOfBirth: text(f.dateOfBirth),
+          age: f.age.trim() ? Number(f.age) : null,
+          mobile: f.mobile.trim(),
+          whatsapp: text(f.whatsapp),
+          email: text(f.email),
+          guardianName: text(f.guardianName),
+          guardianMobile: text(f.guardianMobile),
+          address: text(f.address),
+          city: text(f.city),
+          pinCode: text(f.pinCode),
+          qualification: f.qualification
+            ? withOther([f.qualification], f.qualificationOther)[0]
+            : null,
+          institution: text(f.institution),
+          currentYear: text(f.currentYear),
+          courses: withOther(f.courses, f.courseOther),
+          knowledgeLevel: text(f.knowledgeLevel),
+          softwareKnown: text(f.softwareKnown),
+          hasComputer: f.hasComputer ? f.hasComputer === "Yes" : null,
+          trainingMode: text(f.trainingMode),
+          preferredBatch: text(f.preferredBatch),
+          preferredDays: text(f.preferredDays),
+          courseDuration: f.courseDuration
+            ? withOther([f.courseDuration], f.durationOther)[0]
+            : null,
+          expectedJoining: text(f.expectedJoining),
+          purposes: withOther(f.purposes, f.purposeOther),
+          sources: f.sources,
+          referredBy: text(f.referredBy),
+          additionalRequirements: text(f.additionalRequirements),
+          consent: f.consent,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok)
+        throw new Error(
+          `${data?.error ?? "Could not save the enquiry."} (HTTP ${res.status})`,
+        );
+      onSaved(data.enquiryNo ?? "");
+    } catch (e) {
+      setFormError((e as Error).message);
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="card course-form">
+      <h2>New student enquiry</h2>
+      <p className="att-message">Learn. Create. Build your future.</p>
+
+      <h3 className="enq-section">1. Student information</h3>
+      <div className="course-form-grid">
+        <label>
+          Enquiry date
+          <input
+            type="date"
+            value={f.enquiryDate}
+            onChange={(e) => set({ enquiryDate: e.target.value })}
+          />
+        </label>
+        <label>
+          Student name *
+          <input
+            value={f.studentName}
+            onChange={(e) => set({ studentName: e.target.value })}
+          />
+        </label>
+        <label>
+          Date of birth
+          <input
+            type="date"
+            value={f.dateOfBirth}
+            onChange={(e) =>
+              set({
+                dateOfBirth: e.target.value,
+                age: ageFromDob(e.target.value),
+              })
+            }
+          />
+        </label>
+        <label>
+          Age
+          <input
+            type="number"
+            min="0"
+            value={f.age}
+            onChange={(e) => set({ age: e.target.value })}
+          />
+        </label>
+        <label>
+          Mobile number *
+          <input
+            type="tel"
+            value={f.mobile}
+            onChange={(e) => set({ mobile: e.target.value })}
+          />
+        </label>
+        <label>
+          WhatsApp number
+          <input
+            type="tel"
+            value={f.whatsapp}
+            onChange={(e) => set({ whatsapp: e.target.value })}
+          />
+        </label>
+        <label>
+          Email ID
+          <input
+            type="email"
+            value={f.email}
+            onChange={(e) => set({ email: e.target.value })}
+          />
+        </label>
+        <label>
+          Father / Mother / Guardian name
+          <input
+            value={f.guardianName}
+            onChange={(e) => set({ guardianName: e.target.value })}
+          />
+        </label>
+        <label>
+          Parent / Guardian mobile number
+          <input
+            type="tel"
+            value={f.guardianMobile}
+            onChange={(e) => set({ guardianMobile: e.target.value })}
+          />
+        </label>
+        <label className="wide">
+          Residential address
+          <textarea
+            rows={2}
+            value={f.address}
+            onChange={(e) => set({ address: e.target.value })}
+          />
+        </label>
+        <label>
+          City / District
+          <input
+            value={f.city}
+            onChange={(e) => set({ city: e.target.value })}
+          />
+        </label>
+        <label>
+          PIN code
+          <input
+            value={f.pinCode}
+            onChange={(e) => set({ pinCode: e.target.value })}
+          />
+        </label>
+      </div>
+
+      <h3 className="enq-section">2. Educational qualification</h3>
+      <ChipGroup
+        options={ENQ_QUALIFICATIONS}
+        selected={[f.qualification]}
+        onToggle={(o) => pick("qualification", o)}
+      />
+      <div className="course-form-grid">
+        {f.qualification === "Other" && (
+          <label>
+            Other qualification
+            <input
+              value={f.qualificationOther}
+              onChange={(e) => set({ qualificationOther: e.target.value })}
+            />
+          </label>
+        )}
+        <label>
+          School / College / Company name
+          <input
+            value={f.institution}
+            onChange={(e) => set({ institution: e.target.value })}
+          />
+        </label>
+        <label>
+          Current qualification / Year
+          <input
+            value={f.currentYear}
+            onChange={(e) => set({ currentYear: e.target.value })}
+          />
+        </label>
+      </div>
+
+      <h3 className="enq-section">3. Course interested in</h3>
+      {ENQ_COURSE_GROUPS.map((g) => (
+        <div key={g.title} className="enq-group">
+          <strong>{g.title}</strong>
+          <ChipGroup
+            options={g.items}
+            selected={f.courses}
+            onToggle={(o) => toggle("courses", o)}
+          />
+        </div>
+      ))}
+      {f.courses.includes("Other") && (
+        <div className="course-form-grid">
+          <label>
+            Other course
+            <input
+              value={f.courseOther}
+              onChange={(e) => set({ courseOther: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+
+      <h3 className="enq-section">4. Existing computer knowledge</h3>
+      <ChipGroup
+        options={ENQ_LEVELS}
+        selected={[f.knowledgeLevel]}
+        onToggle={(o) => pick("knowledgeLevel", o)}
+      />
+      <div className="course-form-grid">
+        <label className="wide">
+          Software known
+          <input
+            value={f.softwareKnown}
+            onChange={(e) => set({ softwareKnown: e.target.value })}
+          />
+        </label>
+      </div>
+      <div className="enq-group">
+        <strong>Do you have a computer or laptop at home?</strong>
+        <ChipGroup
+          options={["Yes", "No"]}
+          selected={[f.hasComputer]}
+          onToggle={(o) => pick("hasComputer", o)}
+        />
+      </div>
+
+      <h3 className="enq-section">5. Preferred training schedule</h3>
+      <div className="enq-group">
+        <strong>Training mode</strong>
+        <ChipGroup
+          options={ENQ_MODES}
+          selected={[f.trainingMode]}
+          onToggle={(o) => pick("trainingMode", o)}
+        />
+      </div>
+      <div className="enq-group">
+        <strong>Preferred batch</strong>
+        <ChipGroup
+          options={ENQ_BATCHES}
+          selected={[f.preferredBatch]}
+          onToggle={(o) => pick("preferredBatch", o)}
+        />
+      </div>
+      <div className="enq-group">
+        <strong>Preferred days</strong>
+        <ChipGroup
+          options={ENQ_DAYS}
+          selected={[f.preferredDays]}
+          onToggle={(o) => pick("preferredDays", o)}
+        />
+      </div>
+      <div className="enq-group">
+        <strong>Course duration</strong>
+        <ChipGroup
+          options={ENQ_DURATIONS}
+          selected={[f.courseDuration]}
+          onToggle={(o) => pick("courseDuration", o)}
+        />
+      </div>
+      <div className="course-form-grid">
+        {f.courseDuration === "Other" && (
+          <label>
+            Other duration
+            <input
+              value={f.durationOther}
+              onChange={(e) => set({ durationOther: e.target.value })}
+            />
+          </label>
+        )}
+        <label>
+          Expected joining date
+          <input
+            type="date"
+            value={f.expectedJoining}
+            onChange={(e) => set({ expectedJoining: e.target.value })}
+          />
+        </label>
+      </div>
+
+      <h3 className="enq-section">6. Purpose of learning</h3>
+      <ChipGroup
+        options={ENQ_PURPOSES}
+        selected={f.purposes}
+        onToggle={(o) => toggle("purposes", o)}
+      />
+      {f.purposes.includes("Other") && (
+        <div className="course-form-grid">
+          <label>
+            Other purpose
+            <input
+              value={f.purposeOther}
+              onChange={(e) => set({ purposeOther: e.target.value })}
+            />
+          </label>
+        </div>
+      )}
+
+      <h3 className="enq-section">7. How did you hear about us?</h3>
+      <ChipGroup
+        options={ENQ_SOURCES}
+        selected={f.sources}
+        onToggle={(o) => toggle("sources", o)}
+      />
+      <div className="course-form-grid">
+        <label className="wide">
+          Referred by
+          <input
+            value={f.referredBy}
+            onChange={(e) => set({ referredBy: e.target.value })}
+          />
+        </label>
+      </div>
+
+      <h3 className="enq-section">8. Additional requirements</h3>
+      <div className="course-form-grid">
+        <label className="wide">
+          <textarea
+            rows={3}
+            aria-label="Additional requirements"
+            value={f.additionalRequirements}
+            onChange={(e) => set({ additionalRequirements: e.target.value })}
+          />
+        </label>
+      </div>
+
+      <h3 className="enq-section">9. Student consent</h3>
+      <label className="enq-consent">
+        <input
+          type="checkbox"
+          checked={f.consent}
+          onChange={(e) => set({ consent: e.target.checked })}
+        />
+        <span>
+          I confirm that the information provided above is correct. I agree to
+          be contacted by GreenEFX Media regarding course details, admission,
+          counselling and training opportunities.
+        </span>
+      </label>
+
+      {formError && <p className="course-form-error">{formError}</p>}
+      <div className="course-form-actions">
+        <button
+          type="button"
+          className="course-btn"
+          onClick={save}
+          disabled={saving}
+        >
+          {saving ? "Saving…" : "Save enquiry"}
+        </button>
+        <button
+          type="button"
+          className="course-btn ghost"
+          onClick={onCancel}
+          disabled={saving}
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function enquiryDetails(e: Enquiry): [string, string][] {
+  const v = (x: string | null | undefined) => x || "—";
+  const l = (x: string[]) => (x.length ? x.join(", ") : "—");
+  return [
+    ["Date of birth", e.dateOfBirth ? fmtDate(e.dateOfBirth) : "—"],
+    ["Age", e.age != null ? String(e.age) : "—"],
+    ["WhatsApp", v(e.whatsapp)],
+    ["Email", v(e.email)],
+    ["Parent / guardian", v(e.guardianName)],
+    ["Guardian mobile", v(e.guardianMobile)],
+    ["Address", v(e.address)],
+    ["City / district", v(e.city)],
+    ["PIN code", v(e.pinCode)],
+    ["Qualification", v(e.qualification)],
+    ["School / college / company", v(e.institution)],
+    ["Current qualification / year", v(e.currentYear)],
+    ["Courses interested", l(e.courses)],
+    ["Computer knowledge", v(e.knowledgeLevel)],
+    ["Software known", v(e.softwareKnown)],
+    [
+      "Computer at home",
+      e.hasComputer == null ? "—" : e.hasComputer ? "Yes" : "No",
+    ],
+    ["Training mode", v(e.trainingMode)],
+    ["Preferred batch", v(e.preferredBatch)],
+    ["Preferred days", v(e.preferredDays)],
+    ["Course duration", v(e.courseDuration)],
+    ["Expected joining", e.expectedJoining ? fmtDate(e.expectedJoining) : "—"],
+    ["Purpose of learning", l(e.purposes)],
+    ["Heard about us", l(e.sources)],
+    ["Referred by", v(e.referredBy)],
+    ["Additional requirements", v(e.additionalRequirements)],
+  ];
+}
+
+// Enquiries: count, add (saved to the database) and list
+function EnquiriesView({
+  rows,
+  loading,
+  error,
+  onAdded,
+}: {
+  rows: Enquiry[];
+  loading: boolean;
+  error: string;
+  onAdded: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [showForm, setShowForm] = useState(false);
+  const [message, setMessage] = useState("");
+  const [openId, setOpenId] = useState<number | null>(null);
+  const dateFilter = useDateFilter(rows, (r) => r.enquiryDate);
+
+  const q = query.toLowerCase();
+  const filtered = rows.filter(
+    (r) =>
+      (!q ||
+        r.studentName.toLowerCase().includes(q) ||
+        r.mobile.includes(q) ||
+        r.enquiryNo.toLowerCase().includes(q) ||
+        r.courses.some((c) => c.toLowerCase().includes(q))) &&
+      dateFilter.matches(r),
+  );
+
+  const today = todayStr();
+  const weekAgo = new Date(Date.now() - 6 * 864e5).toLocaleDateString("sv-SE");
+  const show = (n: number) => (loading ? "…" : error ? "—" : String(n));
+  const stats = [
+    {
+      label: "Total enquiries",
+      value: show(rows.length),
+      sub: "All time",
+      icon: MessageSquareText,
+      tone: "mint",
+    },
+    {
+      label: "This month",
+      value: show(
+        rows.filter((r) => r.enquiryDate.startsWith(today.slice(0, 7))).length,
+      ),
+      sub: `${MONTH_NAMES[Number(today.slice(5, 7)) - 1]} ${today.slice(0, 4)}`,
+      icon: CalendarDays,
+      tone: "blue",
+    },
+    {
+      label: "Last 7 days",
+      value: show(rows.filter((r) => r.enquiryDate >= weekAgo).length),
+      sub: "Recent enquiries",
+      icon: Activity,
+      tone: "peach",
+    },
+    {
+      label: "Today",
+      value: show(rows.filter((r) => r.enquiryDate === today).length),
+      sub: fmtDate(today),
+      icon: ClipboardCheck,
+      tone: "lavender",
+    },
+  ];
+
+  return (
+    <div className="module-view">
+      <div className="eyebrow">
+        <span /> ENQUIRY RECORDS
+      </div>
+      <h1>
+        Enquiries<span className="heading-dot">.</span>
+      </h1>
+      <p className="module-intro">
+        {loading
+          ? "Loading…"
+          : `${filtered.length} of ${rows.length} enquiries shown.`}
+      </p>
+
+      <div className="metrics-grid">
+        {stats.map(({ label, value, sub, icon: Icon, tone }) => (
+          <article className="metric-card" key={label}>
+            <div className="metric-top">
+              <div className={`metric-icon ${tone}`}>
+                <Icon size={19} />
+              </div>
+            </div>
+            <p>{label}</p>
+            <div className="metric-value">{value}</div>
+            <div className="metric-sub">
+              <span />
+              {sub}
+            </div>
+          </article>
+        ))}
+      </div>
+
+      <div className="table-toolbar">
+        <div className="search-box">
+          <Search size={16} />
+          <input
+            placeholder="Search by name, mobile, number or course"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        {dateFilter.controls}
+        <button
+          type="button"
+          className="course-btn"
+          onClick={() => {
+            setShowForm((v) => !v);
+            setMessage("");
+          }}
+        >
+          {showForm ? "Close" : "+ Add enquiry"}
+        </button>
+      </div>
+
+      {message && <p className="att-message">{message}</p>}
+
+      {showForm && (
+        <EnquiryForm
+          onCancel={() => setShowForm(false)}
+          onSaved={(no) => {
+            setShowForm(false);
+            setMessage(no ? `Enquiry ${no} saved.` : "Enquiry saved.");
+            onAdded();
+          }}
+        />
+      )}
+
+      <div className="card table-card">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Enquiry no.</th>
+              <th>Date</th>
+              <th>Student</th>
+              <th>Mobile</th>
+              <th>Courses</th>
+              <th>Qualification</th>
+              <th>Batch</th>
+              <th>Heard about us</th>
+              <th>Joining</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {error && (
+              <tr>
+                <td colSpan={10} className="empty">
+                  {error}
+                </td>
+              </tr>
+            )}
+            {!error && !loading && filtered.length === 0 && (
+              <tr>
+                <td colSpan={10} className="empty">
+                  No enquiries yet. Use “+ Add enquiry” to record the first one.
+                </td>
+              </tr>
+            )}
+            {filtered.map((r) => (
+              <Fragment key={r.id}>
+                <tr>
+                  <td>{r.enquiryNo}</td>
+                  <td>{fmtDate(r.enquiryDate)}</td>
+                  <td>
+                    <strong>{r.studentName}</strong>
+                  </td>
+                  <td>{r.mobile}</td>
+                  <td>{r.courses.length ? r.courses.join(", ") : "—"}</td>
+                  <td>{r.qualification ?? "—"}</td>
+                  <td>{r.preferredBatch ?? "—"}</td>
+                  <td>{r.sources.length ? r.sources.join(", ") : "—"}</td>
+                  <td>
+                    {r.expectedJoining ? fmtDate(r.expectedJoining) : "—"}
+                  </td>
+                  <td>
+                    <button
+                      type="button"
+                      className="course-btn ghost enq-view-btn"
+                      onClick={() =>
+                        setOpenId((id) => (id === r.id ? null : r.id))
+                      }
+                    >
+                      {openId === r.id ? "Hide" : "View"}
+                    </button>
+                  </td>
+                </tr>
+                {openId === r.id && (
+                  <tr>
+                    <td colSpan={10}>
+                      <div className="enq-details">
+                        {enquiryDetails(r).map(([label, value]) => (
+                          <div key={label}>
+                            <span>{label}</span>
+                            <strong>{value}</strong>
+                          </div>
+                        ))}
+                      </div>
+                    </td>
+                  </tr>
+                )}
+              </Fragment>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// All batches, with details worked out from the student records
+function BatchesView({
+  students,
+  loading,
+  error,
+}: {
+  students: Student[];
+  loading: boolean;
+  error: string;
+}) {
+  const [query, setQuery] = useState("");
+
+  const grouped = new Map<string, Student[]>();
+  students.forEach((s) => {
+    const timing = s.batchTiming?.trim() || "Unassigned";
+    grouped.set(timing, [...(grouped.get(timing) ?? []), s]);
+  });
+
+  const batchList = [...grouped.entries()]
+    .map(([timing, list]) => {
+      const completed = list.filter(
+        (s) => s.syllabusStatus === "Completed",
+      ).length;
+      const latest = list
+        .map((s) => new Date(s.createdAt).getTime())
+        .filter((t) => !Number.isNaN(t))
+        .sort((a, b) => b - a)[0];
+      return {
+        timing,
+        total: list.length,
+        active: list.length - completed,
+        completed,
+        courses: Array.from(new Set(list.map((s) => s.course).filter(Boolean))),
+        tests: list.reduce((sum, s) => sum + (s.testsConducted ?? 0), 0),
+        latest: latest ? new Date(latest).toLocaleDateString("en-IN") : "—",
+      };
+    })
+    .sort((a, b) => b.total - a.total);
+
+  const q = query.toLowerCase();
+  const filtered = batchList.filter(
+    (b) =>
+      b.timing.toLowerCase().includes(q) ||
+      b.courses.some((c) => c.toLowerCase().includes(q)),
+  );
+
+  return (
+    <div className="module-view">
+      <div className="eyebrow">
+        <span /> BATCH DETAILS
+      </div>
+      <h1>
+        Batches &amp; Schedule<span className="heading-dot">.</span>
+      </h1>
+      <p className="module-intro">
+        {loading
+          ? "Loading…"
+          : `${filtered.length} of ${batchList.length} batches shown.`}
+      </p>
+
+      <div className="table-toolbar">
+        <div className="search-box">
+          <Search size={16} />
+          <input
+            placeholder="Search by timing or course"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -1144,11 +3066,11 @@ function CoursesView({
           <thead>
             <tr>
               <th>#</th>
-              <th>Course</th>
+              <th>Batch timing</th>
+              <th>Courses</th>
               <th>Students</th>
               <th>Active</th>
               <th>Completed</th>
-              <th>Batch timings</th>
               <th>Tests conducted</th>
               <th>Latest admission</th>
             </tr>
@@ -1164,22 +3086,22 @@ function CoursesView({
             {!error && !loading && filtered.length === 0 && (
               <tr>
                 <td colSpan={8} className="empty">
-                  No courses found.
+                  No batches found.
                 </td>
               </tr>
             )}
-            {filtered.map((c, i) => (
-              <tr key={c.name}>
+            {filtered.map((b, i) => (
+              <tr key={b.timing}>
                 <td>{i + 1}</td>
                 <td>
-                  <strong>{c.name}</strong>
+                  <strong>{b.timing}</strong>
                 </td>
-                <td>{c.total}</td>
-                <td>{c.active}</td>
-                <td>{c.completed}</td>
-                <td>{c.timings.length ? c.timings.join(", ") : "—"}</td>
-                <td>{c.tests}</td>
-                <td>{c.latest}</td>
+                <td>{b.courses.length ? b.courses.join(", ") : "—"}</td>
+                <td>{b.total}</td>
+                <td>{b.active}</td>
+                <td>{b.completed}</td>
+                <td>{b.tests}</td>
+                <td>{b.latest}</td>
               </tr>
             ))}
           </tbody>
@@ -1215,7 +3137,7 @@ function FeesView({
     keys.find(
       (k) =>
         /paid|received|collected/i.test(k) &&
-        !/unpaid|remain|balance|due|pending/i.test(k)
+        !/unpaid|remain|balance|due|pending/i.test(k),
     ) ?? null;
   const remainingKey =
     keys.find((k) => /remain|balance|pending|due|unpaid/i.test(k)) ?? null;
@@ -1224,11 +3146,10 @@ function FeesView({
       (k) =>
         /total|course.?fee|^fees?$|fee.?amount/i.test(k) &&
         k !== paidKey &&
-        k !== remainingKey
+        k !== remainingKey,
     ) ?? null;
 
-  const canCompute =
-    !!paidKey && (!!remainingKey || !!totalKey);
+  const canCompute = !!paidKey && (!!remainingKey || !!totalKey);
 
   const records = rows.map((row, i) => {
     const paid = paidKey ? toNumber(row[paidKey]) : 0;
@@ -1248,7 +3169,7 @@ function FeesView({
 
   const q = query.toLowerCase();
   const filtered = records.filter(
-    (r) => !q || r.name.toLowerCase().includes(q) || r.id.includes(q)
+    (r) => !q || r.name.toLowerCase().includes(q) || r.id.includes(q),
   );
   const totalPaid = filtered.reduce((sum, r) => sum + r.paid, 0);
   const totalRemaining = filtered.reduce((sum, r) => sum + r.remaining, 0);
@@ -1410,6 +3331,8 @@ export default function EduDashboard() {
   const [open, setOpen] = useState(false);
   const { students, loading, error } = useStudents();
   const admissions = useEnquiries();
+  const courseData = useCourses();
+  const enquiryData = useStudentEnquiries();
 
   return (
     <div className="app-shell">
@@ -1430,18 +3353,15 @@ export default function EduDashboard() {
               setActive={setActive}
               students={students}
               loading={loading}
-              enquiries={[]}
-              enquiriesLoading={false}
+              enquiries={enquiryData.rows}
+              enquiriesLoading={enquiryData.loading}
             />
           ) : active === "Enquiries" ? (
-            <RecordsView
-              eyebrow="ENQUIRY RECORDS"
-              title="Enquiries"
-              noun="enquiries"
-              emptyText="No enquiries yet."
-              rows={[]}
-              loading={false}
-              error=""
+            <EnquiriesView
+              rows={enquiryData.rows}
+              loading={enquiryData.loading}
+              error={enquiryData.error}
+              onAdded={enquiryData.reload}
             />
           ) : active === "Admissions" ? (
             <RecordsView
@@ -1453,12 +3373,21 @@ export default function EduDashboard() {
               loading={admissions.loading}
               error={admissions.error}
             />
+          ) : active === "Attendance" ? (
+            <AttendanceView
+              students={students}
+              studentsLoading={loading}
+              studentsError={error}
+            />
           ) : active === "Courses" ? (
             <CoursesView
-              students={students}
-              loading={loading}
-              error={error}
+              courses={courseData.courses}
+              loading={courseData.loading}
+              error={courseData.error}
+              onAdded={courseData.reload}
             />
+          ) : active === "Batches & Schedule" ? (
+            <BatchesView students={students} loading={loading} error={error} />
           ) : active === "Fees & Payments" ? (
             <FeesView
               rows={admissions.rows}
@@ -1466,11 +3395,7 @@ export default function EduDashboard() {
               error={admissions.error}
             />
           ) : active === "Students" ? (
-            <StudentsView
-              students={students}
-              loading={loading}
-              error={error}
-            />
+            <StudentsView students={students} loading={loading} error={error} />
           ) : (
             <ModuleView active={active} setActive={setActive} />
           )}
