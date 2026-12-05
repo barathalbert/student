@@ -1962,9 +1962,13 @@ hr{
 }
 .course-btn:hover { background: #1f6f4d; }
 .course-btn:disabled { opacity: .6; cursor: default; }
-.course-btn.ghost { background: transparent; color: #27865d; }
+.course-btn.ghost { background: transparent; color: #27865d; margin:5px; }
 .course-btn.ghost:hover { background: #eaf0e7; }
-
+.enq-details strong {
+  width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .course-grid {
   display: grid; gap: 18px; margin-top: 18px;
   grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));

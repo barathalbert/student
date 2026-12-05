@@ -1,0 +1,122 @@
+// Save as: app/api/new-admissions/route.ts
+// NOTE: change the import to match your other API routes (node-postgres `pool` assumed).
+import { NextResponse } from "next/server";
+import { pool } from "@/lib/db";
+
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const STATUSES = ["Active", "Completed", "Dropped"];
+const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+const date = (v: unknown) => (typeof v === "string" && DATE_RE.test(v) ? v : null);
+const money = (v: unknown) => {
+  const n = v === null || v === undefined || v === "" ? 0 : Number(v);
+  return Number.isInteger(n) && n >= 0 ? n : null;
+};
+
+export async function GET() {
+  try {
+    const { rows } = await pool.query(`
+      SELECT id,
+             admission_no                              AS "admissionNo",
+             to_char(admission_date, 'YYYY-MM-DD')     AS "admissionDate",
+             enquiry_id                                AS "enquiryId",
+             student_name                              AS "studentName",
+             to_char(date_of_birth, 'YYYY-MM-DD')      AS "dateOfBirth",
+             mobile, email,
+             guardian_name                             AS "guardianName",
+             guardian_mobile                           AS "guardianMobile",
+             address,
+             course_name                               AS "courseName",
+             batch_timing                              AS "batchTiming",
+             to_char(joining_date, 'YYYY-MM-DD')       AS "joiningDate",
+             total_fee                                 AS "totalFee",
+             discount,
+             fee_paid                                  AS "feePaid",
+             (total_fee - discount - fee_paid)         AS balance,
+             payment_mode                              AS "paymentMode",
+             status, notes,
+             created_at                                AS "createdAt"
+      FROM admissions
+      ORDER BY admission_date DESC, id DESC
+    `);
+    return NextResponse.json(rows);
+  } catch (e) {
+    console.error(e);
+    return NextResponse.json({ error: "Failed to load admissions" }, { status: 500 });
+  }
+}
+
+export async function POST(req: Request) {
+  const b = await req.json().catch(() => null);
+  const studentName = str(b?.studentName);
+  const mobile = str(b?.mobile);
+  const courseName = str(b?.courseName);
+  const totalFee = money(b?.totalFee);
+  const discount = money(b?.discount);
+  const feePaid = money(b?.feePaid);
+  const status = String(b?.status ?? "Active");
+
+  if (!studentName || !mobile || mobile.replace(/\D/g, "").length < 10 || !courseName) {
+    return NextResponse.json(
+      { error: "Student name, a valid mobile number and a course are required." },
+      { status: 400 }
+    );
+  }
+  if (totalFee === null || discount === null || feePaid === null) {
+    return NextResponse.json(
+      { error: "Fees must be whole numbers of 0 or more." },
+      { status: 400 }
+    );
+  }
+  if (feePaid > totalFee - discount) {
+    return NextResponse.json(
+      { error: "The amount paid is more than the fee after discount." },
+      { status: 400 }
+    );
+  }
+  if (!STATUSES.includes(status)) {
+    return NextResponse.json({ error: "Invalid status." }, { status: 400 });
+  }
+  const enquiryId = Number.isInteger(Number(b?.enquiryId)) && Number(b?.enquiryId) > 0
+    ? Number(b.enquiryId)
+    : null;
+
+  // column -> value (column names are fixed here, never taken from the request)
+  const data: Record<string, unknown> = {
+    admission_date: date(b.admissionDate) ?? new Date().toISOString().slice(0, 10),
+    enquiry_id: enquiryId,
+    student_name: studentName,
+    date_of_birth: date(b.dateOfBirth),
+    mobile,
+    email: str(b.email),
+    guardian_name: str(b.guardianName),
+    guardian_mobile: str(b.guardianMobile),
+    address: str(b.address),
+    course_name: courseName,
+    batch_timing: str(b.batchTiming),
+    joining_date: date(b.joiningDate),
+    total_fee: totalFee,
+    discount,
+    fee_paid: feePaid,
+    payment_mode: str(b.paymentMode),
+    status,
+    notes: str(b.notes),
+  };
+
+  const cols = Object.keys(data);
+  try {
+    const { rows } = await pool.query(
+      `INSERT INTO admissions (${cols.join(", ")})
+       VALUES (${cols.map((_, i) => `$${i + 1}`).join(", ")})
+       RETURNING id, admission_no AS "admissionNo"`,
+      cols.map((c) => data[c])
+    );
+    return NextResponse.json(rows[0], { status: 201 });
+  } catch (e) {
+    console.error(e);
+    const detail = e instanceof Error ? e.message : "unknown error";
+    return NextResponse.json(
+      { error: `Could not save the admission: ${detail}` },
+      { status: 500 }
+    );
+  }
+}
