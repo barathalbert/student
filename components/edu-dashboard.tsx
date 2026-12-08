@@ -3295,23 +3295,49 @@ const emptyAdmission = (): AdmissionDraft => ({
   notes: "",
 });
 
+// Fills the form from a saved admission (used by Edit)
+const draftFromAdmission = (a: Admission): AdmissionDraft => ({
+  admissionDate: a.admissionDate,
+  enquiryId: a.enquiryId != null ? String(a.enquiryId) : "",
+  studentName: a.studentName,
+  dateOfBirth: a.dateOfBirth ?? "",
+  mobile: a.mobile,
+  email: a.email ?? "",
+  guardianName: a.guardianName ?? "",
+  guardianMobile: a.guardianMobile ?? "",
+  address: a.address ?? "",
+  courseName: a.courseName,
+  batchTiming: a.batchTiming ?? "",
+  joiningDate: a.joiningDate ?? "",
+  totalFee: String(a.totalFee),
+  discount: String(a.discount),
+  feePaid: String(a.feePaid),
+  paymentMode: a.paymentMode ?? "",
+  status: a.status,
+  notes: a.notes ?? "",
+});
+
 const amount = (v: string) => (v.trim() ? Number(v) : 0);
 
-// Form for a new admission, saved to the database
+// Form for a new admission, or for editing one (when `admission` is given)
 function AdmissionForm({
+  admission,
   courses,
   enquiries,
   batchOptions,
   onSaved,
   onCancel,
 }: {
+  admission?: Admission;
   courses: Course[];
   enquiries: Enquiry[];
   batchOptions: string[];
   onSaved: (admissionNo: string) => void;
   onCancel: () => void;
 }) {
-  const [f, setF] = useState<AdmissionDraft>(emptyAdmission);
+  const [f, setF] = useState<AdmissionDraft>(() =>
+    admission ? draftFromAdmission(admission) : emptyAdmission(),
+  );
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
 
@@ -3366,35 +3392,36 @@ function AdmissionForm({
     setFormError("");
     try {
       const res = await fetch("/api/new-admissions", {
-        method: "POST",
+        method: admission ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          admissionDate: f.admissionDate || todayStr(),
-          enquiryId: f.enquiryId ? Number(f.enquiryId) : null,
-          studentName: f.studentName.trim(),
-          dateOfBirth: text(f.dateOfBirth),
-          mobile: f.mobile.trim(),
-          email: text(f.email),
-          guardianName: text(f.guardianName),
-          guardianMobile: text(f.guardianMobile),
-          address: text(f.address),
-          courseName: f.courseName.trim(),
-          batchTiming: text(f.batchTiming),
-          joiningDate: text(f.joiningDate),
-          totalFee: total,
-          discount,
-          feePaid: paid,
-          paymentMode: text(f.paymentMode),
-          status: f.status,
-          notes: text(f.notes),
-        }),
+            id: admission?.id,
+            admissionDate: f.admissionDate || todayStr(),
+            enquiryId: f.enquiryId ? Number(f.enquiryId) : null,
+            studentName: f.studentName.trim(),
+            dateOfBirth: text(f.dateOfBirth),
+            mobile: f.mobile.trim(),
+            email: text(f.email),
+            guardianName: text(f.guardianName),
+            guardianMobile: text(f.guardianMobile),
+            address: text(f.address),
+            courseName: f.courseName.trim(),
+            batchTiming: text(f.batchTiming),
+            joiningDate: text(f.joiningDate),
+            totalFee: total,
+            discount,
+            feePaid: paid,
+            paymentMode: text(f.paymentMode),
+            status: f.status,
+            notes: text(f.notes),
+          }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok)
         throw new Error(
           `${data?.error ?? "Could not save the admission."} (HTTP ${res.status})`,
         );
-      onSaved(data.admissionNo ?? "");
+      onSaved(data.admissionNo ?? admission?.admissionNo ?? "");
     } catch (e) {
       setFormError((e as Error).message);
       setSaving(false);
@@ -3403,7 +3430,11 @@ function AdmissionForm({
 
   return (
     <div className="card course-form">
-      <h2>New admission</h2>
+      <h2>
+        {admission
+          ? `Edit admission ${admission.admissionNo}`
+          : "New admission"}
+      </h2>
 
       <datalist id="adm-courses">
         {courses.map((c) => (
@@ -3558,7 +3589,7 @@ function AdmissionForm({
           />
         </label>
         <label>
-          Amount paid now (₹)
+          {admission ? "Total amount paid (₹)" : "Amount paid now (₹)"}
           <input
             type="number"
             min="0"
@@ -3599,7 +3630,11 @@ function AdmissionForm({
           onClick={save}
           disabled={saving}
         >
-          {saving ? "Saving…" : "Save admission"}
+          {saving
+            ? "Saving…"
+            : admission
+              ? "Update admission"
+              : "Save admission"}
         </button>
         <button
           type="button"
@@ -3631,7 +3666,7 @@ function admissionDetails(a: Admission, enquiryNo: string): [string, string][] {
   ];
 }
 
-// Admissions: add new admissions (saved to the database); old records stay in a second tab
+// Admissions: add and edit admissions (saved to the database); old records stay in a second tab
 function AdmissionsView({
   rows,
   loading,
@@ -3656,6 +3691,7 @@ function AdmissionsView({
   const [showForm, setShowForm] = useState(false);
   const [message, setMessage] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
+  const [editing, setEditing] = useState<Admission | null>(null);
   const dateFilter = useDateFilter(rows, (r) => r.admissionDate);
 
   const tabs = (
@@ -3848,6 +3884,7 @@ function AdmissionsView({
           type="button"
           className="course-btn"
           onClick={() => {
+            setEditing(null);
             setShowForm((v) => !v);
             setMessage("");
           }}
@@ -3858,15 +3895,27 @@ function AdmissionsView({
 
       {message && <p className="att-message">{message}</p>}
 
-      {showForm && (
+      {(showForm || editing) && (
         <AdmissionForm
+          key={editing?.id ?? "new"}
+          admission={editing ?? undefined}
           courses={courses}
           enquiries={enquiries}
           batchOptions={batchOptions}
-          onCancel={() => setShowForm(false)}
-          onSaved={(no) => {
-            setMessage(no ? `Admission ${no} saved.` : "Admission saved.");
+          onCancel={() => {
             setShowForm(false);
+            setEditing(null);
+          }}
+          onSaved={(no) => {
+            setMessage(
+              no
+                ? `Admission ${no} ${editing ? "updated" : "saved"}.`
+                : editing
+                  ? "Admission updated."
+                  : "Admission saved.",
+            );
+            setShowForm(false);
+            setEditing(null);
             onAdded();
           }}
         />
@@ -3908,12 +3957,14 @@ function AdmissionsView({
             {filtered.map((r) => (
               <Fragment key={r.id}>
                 <tr>
-                  <td>{r.admissionNo}</td>
-                  <td>{fmtDate(r.admissionDate)}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{r.admissionNo}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>
+                    {fmtDate(r.admissionDate)}
+                  </td>
                   <td>
                     <strong>{r.studentName}</strong>
                   </td>
-                  <td>{r.mobile}</td>
+                  <td style={{ whiteSpace: "nowrap" }}>{r.mobile}</td>
                   <td>{r.courseName}</td>
                   <td>{r.batchTiming ?? "—"}</td>
                   <td>{rupee(r.totalFee - r.discount)}</td>
@@ -3923,15 +3974,32 @@ function AdmissionsView({
                     <span className={statusClass(r.status)}>{r.status}</span>
                   </td>
                   <td>
-                    <button
-                      type="button"
-                      className="course-btn ghost enq-view-btn"
-                      onClick={() =>
-                        setOpenId((id) => (id === r.id ? null : r.id))
-                      }
+                    <div
+                      className="att-actions"
+                     
                     >
-                      {openId === r.id ? "Hide" : "View"}
-                    </button>
+                      <button
+                        type="button"
+                        className="course-btn ghost enq-view-btn"
+                        onClick={() =>
+                          setOpenId((id) => (id === r.id ? null : r.id))
+                        }
+                      >
+                        {openId === r.id ? "Hide" : "View"}
+                      </button>
+                      <button
+                        type="button"
+                        className="course-btn ghost enq-view-btn"
+                        onClick={() => {
+                          setShowForm(false);
+                          setEditing(r);
+                          setMessage("");
+                          window.scrollTo({ top: 0, behavior: "smooth" });
+                        }}
+                      >
+                        Edit
+                      </button>
+                    </div>
                   </td>
                 </tr>
                 {openId === r.id && (
