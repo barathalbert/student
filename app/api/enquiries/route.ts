@@ -7,8 +7,6 @@ export async function GET() {
   try {
     const sql = neon(process.env.DATABASE_URL!);
 
-    // Reads the table named "students" (not "GreenEFX_students").
-    // SELECT * so the page works with whatever columns the table has.
     const rows = await sql`SELECT * FROM students ORDER BY 1 DESC`;
 
     return NextResponse.json(rows);

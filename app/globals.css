@@ -160,11 +160,13 @@ h2,
 .nav-item:hover {
   background: #f6f9f5;
   color: #267a50;
+  transition: background-color 0.5s ease-in-out;
 }
 .nav-item.active {
   background: #e9f4ec;
   color: #277a50;
   font-weight: 700;
+  
 }
 .nav-count {
   margin-left: auto;
@@ -229,16 +231,18 @@ h2,
   margin-left: 244px;
   min-width: 0;
   flex: 1;
+  position: relative;
 }
 .topbar {
   height: 79px;
-
+  position: fixed;
+  width: calc(100% - 244px);
   background: rgba(255, 255, 255, 0.8);
   display: flex;
   align-items: center;
   justify-content: end;
   padding: 0 36px;
-   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+ box-shadow: 0 6px 20px rgba(0, 0, 0, 0.16);
 }
 .top-left,
 .top-right {
@@ -297,6 +301,8 @@ h2,
   align-items: flex-end;
   gap: 20px;
   margin-bottom: 22px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
+  padding: 10px 10px;
 }
 .eyebrow {
   font-size: 9px;
@@ -311,6 +317,9 @@ h2,
   letter-spacing: -1.2px;
   font-weight: 700;
   line-height: 1.3;
+  border: 1px solid #ddd;
+    padding: 5px;
+    border-radius: 10px;
 }
 .heading-dot {
   color: #55a971;
@@ -780,24 +789,35 @@ h2,
   vertical-align: middle;
   margin: 0 6px;
 }
+
+
 .module-view {
   /* max-width: 950px; */
   padding-top: 4px;
   padding-bottom: 30px;
   max-width: 100%;
+ 
+}
+.content{
+ margin-top: 6%;
 }
 .back-link {
-  background: none;
-  border: 0;
-  padding: 0;
-  color: #7d9583;
+    background: #27865d;
+    padding: 5px 5px;
+    border-radius: 10px;
   font-size: 11px;
-  margin-bottom: 30px;
+  color: #fff;
 }
 .module-intro {
   color: #899b8e;
   margin-top: 9px;
   font-size: 13px;
+  display: flex;
+  justify-content: end;
+}
+.att-tabs{
+
+
 }
 .module-panel {
   background: #fff;
@@ -2041,3 +2061,24 @@ hr{
 }
 .enq-details div { display: flex; flex-direction: column; gap: 2px; font-size: .88rem; }
 .enq-details span { opacity: .7; font-size: .8rem; }
+.data-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.att-actions{
+  display: flex;
+  gap: 4px;
+
+}
+
+.data-table th,
+.data-table td {
+  padding: 12px;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  overflow-wrap: break-word;
+  word-break: normal;
+  vertical-align: middle;
+}

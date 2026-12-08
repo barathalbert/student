@@ -186,6 +186,7 @@ type Student = {
   batchTiming: string;
   syllabusStatus: string | null;
   testsConducted: number | null;
+  systemNo?: number | null; // saved PC number (1-8) in the batch slot
   createdAt: string;
 };
 
@@ -194,6 +195,7 @@ function useStudents() {
   const [students, setStudents] = useState<Student[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [version, setVersion] = useState(0);
 
   useEffect(() => {
     fetch("/api/students")
@@ -201,12 +203,15 @@ function useStudents() {
         if (!r.ok) throw new Error();
         return r.json();
       })
-      .then(setStudents)
+      .then((data) => {
+        setStudents(data);
+        setError("");
+      })
       .catch(() => setError("Could not load student records."))
       .finally(() => setLoading(false));
-  }, []);
+  }, [version]);
 
-  return { students, loading, error };
+  return { students, loading, error, reload: () => setVersion((v) => v + 1) };
 }
 
 type CoursePart = {
@@ -467,7 +472,7 @@ function useDateFilter<T>(rows: T[], getDate: (row: T) => unknown) {
 
   const years = Array.from(new Set(all.map((p) => p.y))).sort((a, b) => b - a);
   const months = Array.from(
-    new Set(all.filter((p) => year === "All" || p.y === +year).map((p) => p.m))
+    new Set(all.filter((p) => year === "All" || p.y === +year).map((p) => p.m)),
   ).sort((a, b) => a - b);
   const days = Array.from(
     new Set(
@@ -475,10 +480,10 @@ function useDateFilter<T>(rows: T[], getDate: (row: T) => unknown) {
         .filter(
           (p) =>
             (year === "All" || p.y === +year) &&
-            (month === "All" || p.m === +month)
+            (month === "All" || p.m === +month),
         )
-        .map((p) => p.d)
-    )
+        .map((p) => p.d),
+    ),
   ).sort((a, b) => a - b);
 
   const isFiltered = year !== "All" || month !== "All" || day !== "All";
@@ -560,7 +565,7 @@ function useDateFilter<T>(rows: T[], getDate: (row: T) => unknown) {
 function findDateKey(rows: Record<string, unknown>[]) {
   if (!rows.length) return null;
   const candidates = Object.keys(rows[0]).filter((k) =>
-    rows.some((r) => getDateParts(r[k]) !== null)
+    rows.some((r) => getDateParts(r[k]) !== null),
   );
   return (
     candidates.find((k) => /date|created|added|enquir/i.test(k)) ??
@@ -584,7 +589,7 @@ function useEnquiries() {
       })
       .then(setRows)
       .catch((e: Error) =>
-        setError(`Could not load records. ${e.message ?? ""}`.trim())
+        setError(`Could not load records. ${e.message ?? ""}`.trim()),
       )
       .finally(() => setLoading(false));
   }, []);
@@ -624,9 +629,7 @@ function Sidebar({
             style={{ objectFit: "contain" }}
             priority
           />
-          <div>
-          
-          </div>
+          <div></div>
           <button
             className="mobile-close"
             onClick={() => setOpen(false)}
@@ -713,25 +716,58 @@ function Dashboard({
   loading,
   enquiries,
   enquiriesLoading,
+  oldAdmissions,
+  newAdmissions,
+  feesLoading,
+  feesError,
 }: {
   setActive: (value: string) => void;
   students: Student[];
   loading: boolean;
   enquiries: Row[];
   enquiriesLoading: boolean;
+  oldAdmissions: Row[];
+  newAdmissions: Admission[];
+  feesLoading: boolean;
+  feesError: boolean;
 }) {
   // "Active" = syllabus not yet completed. Change this rule if you define it differently.
   const activeStudents = students.filter(
-    (s) => s.syllabusStatus !== "Completed"
+    (s) => s.syllabusStatus !== "Completed",
   );
   const activeCount = activeStudents.length;
   const completedCount = students.length - activeCount;
 
-  // Last 6 months, ending with the current month (live)
+  // Chart period: "3" / "6" / "12" = last N months, or a year such as "2026"
+  const [range, setRange] = useState("6");
   const enquiryDateKey = findDateKey(enquiries);
   const today = new Date();
-  const monthly = Array.from({ length: 6 }, (_, i) => {
-    const dt = new Date(today.getFullYear(), today.getMonth() - (5 - i), 1);
+
+  const yearsWithData = Array.from(
+    new Set([
+      today.getFullYear(),
+      ...enquiries
+        .map((r) => (enquiryDateKey ? getDateParts(r[enquiryDateKey]) : null))
+        .filter((p): p is DateParts => p !== null)
+        .map((p) => p.y),
+      ...students
+        .map((s) => getDateParts(s.createdAt))
+        .filter((p): p is DateParts => p !== null)
+        .map((p) => p.y),
+    ]),
+  ).sort((a, b) => b - a);
+
+  const isYear = range.length === 4;
+  const monthCount = isYear ? 12 : Number(range);
+
+  const monthly = Array.from({ length: monthCount }, (_, i) => {
+    const dt = isYear
+      ? new Date(Number(range), i, 1)
+      : new Date(
+          today.getFullYear(),
+          today.getMonth() - (monthCount - 1 - i),
+          1,
+        );
     const y = dt.getFullYear();
     const m = dt.getMonth() + 1;
     const inMonth = (p: DateParts | null) => !!p && p.y === y && p.m === m;
@@ -746,15 +782,33 @@ function Dashboard({
         .length,
     };
   });
-  const latest = monthly[monthly.length - 1];
+  // The cards and journey always use the current month, whatever the chart shows
+  const curY = today.getFullYear();
+  const curM = today.getMonth() + 1;
+  const latest = {
+    month: MONTH_NAMES[curM - 1].slice(0, 3),
+    year: curY,
+    admissions: students.filter((s) => {
+      const p = getDateParts(s.createdAt);
+      return !!p && p.y === curY && p.m === curM;
+    }).length,
+  };
   const chartMax = Math.max(
     5,
     Math.ceil(
-      Math.max(...monthly.map((m) => Math.max(m.enquiries, m.admissions))) / 5
-    ) * 5
+      Math.max(...monthly.map((m) => Math.max(m.enquiries, m.admissions))) / 5,
+    ) * 5,
   );
   const enquiryTotal = enquiriesLoading ? "…" : String(enquiries.length);
   const admissionsLatest = loading ? "…" : String(latest.admissions);
+
+  // Where each card's arrow button goes
+  const metricTargets: Record<string, string> = {
+    "Total enquiries": "Enquiries",
+    "Active students": "Students",
+    "New admissions": "Admissions",
+    "Active batches": "Batches & Schedule",
+  };
 
   const metricCards = metrics.map((m) => {
     if (m.label === "Total enquiries") return { ...m, value: enquiryTotal };
@@ -772,7 +826,7 @@ function Dashboard({
   // Students by course (live)
   const counts = new Map<string, number>();
   activeStudents.forEach((s) =>
-    counts.set(s.course, (counts.get(s.course) ?? 0) + 1)
+    counts.set(s.course, (counts.get(s.course) ?? 0) + 1),
   );
   const sorted = [...counts.entries()].sort((a, b) => b[1] - a[1]);
   const otherCount = sorted.slice(4).reduce((sum, [, n]) => sum + n, 0);
@@ -812,6 +866,17 @@ function Dashboard({
     },
   ];
 
+  // Fees: previous records + new admissions (live)
+  const oldFees = oldFeeTotals(oldAdmissions);
+  const feesPaid = oldFees
+    ? oldFees.paid + newAdmissions.reduce((sum, a) => sum + a.feePaid, 0)
+    : null;
+  const feesPending = oldFees
+    ? oldFees.remaining + newAdmissions.reduce((sum, a) => sum + a.balance, 0)
+    : null;
+  const feeText = (n: number | null) =>
+    feesLoading ? "…" : feesError || n === null ? "—" : rupee(n);
+
   return (
     <>
       <div className="page-heading">
@@ -835,8 +900,8 @@ function Dashboard({
           <Activity size={16} />
         </div>
         <p>
-          <strong>A little context:</strong> Enquiry and student numbers are
-          live. Batches and fees are illustrative, from the GreenEFX proposal.
+          <strong>A little context:</strong> Enquiry, student and fee numbers
+          are live. Batches are illustrative, from the GreenEFX proposal.
         </p>
         <span>PARTLY LIVE</span>
       </div>
@@ -856,7 +921,17 @@ function Dashboard({
               <div className={`metric-icon ${tone}`}>
                 <Icon size={19} />
               </div>
-              <ArrowUpRight size={16} className="metric-arrow" />
+              {metricTargets[label] && (
+                <button
+                  type="button"
+                  className="icon-button"
+                  onClick={() => setActive(metricTargets[label])}
+                  aria-label={`Open ${metricTargets[label]}`}
+                  title={`Open ${metricTargets[label]}`}
+                >
+                  <ArrowUpRight size={16} />
+                </button>
+              )}
             </div>
             <p>{label}</p>
             <div className="metric-value">{value}</div>
@@ -875,9 +950,30 @@ function Dashboard({
               <h2>Enquiries & admissions</h2>
               <p>A snapshot of your enrolment journey.</p>
             </div>
-            <span className="date-tag">
-              {monthly[0].month} - {latest.month} <ChevronDown size={14} />
-            </span>
+            <label className="date-tag">
+              <select
+                aria-label="Chart period"
+                value={range}
+                onChange={(e) => setRange(e.target.value)}
+                style={{
+                  border: 0,
+                  background: "transparent",
+                  font: "inherit",
+                  color: "inherit",
+                  cursor: "pointer",
+                  outline: "none",
+                }}
+              >
+                <option value="3">Last 3 months</option>
+                <option value="6">Last 6 months</option>
+                <option value="12">Last 12 months</option>
+                {yearsWithData.map((y) => (
+                  <option key={y} value={String(y)}>
+                    {y} (Jan – Dec)
+                  </option>
+                ))}
+              </select>
+            </label>
           </div>
           <div className="legend">
             <span>
@@ -919,7 +1015,9 @@ function Dashboard({
                       />
                       <div
                         className="bar bar-light"
-                        style={{ height: `${(m.admissions / chartMax) * 100}%` }}
+                        style={{
+                          height: `${(m.admissions / chartMax) * 100}%`,
+                        }}
                         title={`${m.admissions} admissions`}
                       />
                     </div>
@@ -1020,7 +1118,7 @@ function Dashboard({
             </div>
             <div>
               <span>Fees collected</span>
-              <strong>₹4,85,000</strong>
+              <strong>{feeText(feesPaid)}</strong>
             </div>
             <span className="finance-label">COLLECTED</span>
           </div>
@@ -1030,7 +1128,7 @@ function Dashboard({
             </div>
             <div>
               <span>Outstanding fees</span>
-              <strong>₹1,25,000</strong>
+              <strong>{feeText(feesPending)}</strong>
             </div>
             <span className="finance-label due">PENDING</span>
           </div>
@@ -1313,7 +1411,7 @@ function AddCourseForm({
           title: p.title ?? "",
           topics: p.topics.join(", "),
         }))
-      : [{ label: "", title: "", topics: "" }]
+      : [{ label: "", title: "", topics: "" }],
   );
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
@@ -1336,26 +1434,28 @@ function AddCourseForm({
       const res = await fetch(
         course ? `/api/courses/${course.id}` : "/api/courses",
         {
-        method: course ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: name.trim(),
-          category,
-          duration: duration.trim(),
-          fee: fee.trim() ? Number(fee) : null,
-          feeNote: feeNote.trim() || null,
-          parts: parts
-            .filter((p) => p.label.trim() || p.title.trim() || p.topics.trim())
-            .map((p, i) => ({
-              label: p.label.trim() || `Part ${i + 1}`,
-              title: p.title.trim() || null,
-              topics: p.topics
-                .split(",")
-                .map((t) => t.trim())
-                .filter(Boolean),
-            })),
-        }),
-        }
+          method: course ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: name.trim(),
+            category,
+            duration: duration.trim(),
+            fee: fee.trim() ? Number(fee) : null,
+            feeNote: feeNote.trim() || null,
+            parts: parts
+              .filter(
+                (p) => p.label.trim() || p.title.trim() || p.topics.trim(),
+              )
+              .map((p, i) => ({
+                label: p.label.trim() || `Part ${i + 1}`,
+                title: p.title.trim() || null,
+                topics: p.topics
+                  .split(",")
+                  .map((t) => t.trim())
+                  .filter(Boolean),
+              })),
+          }),
+        },
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data?.error ?? "Could not save the course.");
@@ -1380,7 +1480,10 @@ function AddCourseForm({
         </label>
         <label>
           Type
-          <select value={category} onChange={(e) => setCategory(e.target.value)}>
+          <select
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+          >
             <option>Diploma</option>
             <option>Short course</option>
             <option>Certificate</option>
@@ -1505,8 +1608,8 @@ function CoursesView({
       c.parts.some(
         (p) =>
           (p.title ?? "").toLowerCase().includes(q) ||
-          p.topics.some((t) => t.toLowerCase().includes(q))
-      )
+          p.topics.some((t) => t.toLowerCase().includes(q)),
+      ),
   );
 
   return (
@@ -1670,7 +1773,7 @@ function AttendanceView({
   const dayRecords = new Map(
     att.records
       .filter((r) => r.date === safeDate)
-      .map((r) => [r.studentId, r] as const)
+      .map((r) => [r.studentId, r] as const),
   );
   const existingFor = (id: number): DayDraft => ({
     status: dayRecords.get(id)?.status ?? "",
@@ -1678,7 +1781,10 @@ function AttendanceView({
   });
   const valueFor = (id: number): DayDraft => draft[id] ?? existingFor(id);
   const setRow = (id: number, patch: Partial<DayDraft>) =>
-    setDraft((d) => ({ ...d, [id]: { ...(d[id] ?? existingFor(id)), ...patch } }));
+    setDraft((d) => ({
+      ...d,
+      [id]: { ...(d[id] ?? existingFor(id)), ...patch },
+    }));
 
   const markAllPresent = () =>
     setDraft((d) => {
@@ -1698,7 +1804,9 @@ function AttendanceView({
         note: v.note.trim() || null,
       }));
     if (!rows.length) {
-      setMessage("Nothing to save yet. Choose a status for at least one student.");
+      setMessage(
+        "Nothing to save yet. Choose a status for at least one student.",
+      );
       return;
     }
     setSaving(true);
@@ -1734,8 +1842,8 @@ function AttendanceView({
       (a, b) =>
         b.date.localeCompare(a.date) ||
         (byId.get(a.studentId)?.name ?? "").localeCompare(
-          byId.get(b.studentId)?.name ?? ""
-        )
+          byId.get(b.studentId)?.name ?? "",
+        ),
     );
 
   const startEdit = (r: AttendanceRecord) => {
@@ -1758,7 +1866,8 @@ function AttendanceView({
         }),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error ?? "Could not update the record.");
+      if (!res.ok)
+        throw new Error(data?.error ?? "Could not update the record.");
       setEditingId(null);
       setMessage("Record updated.");
       att.reload();
@@ -1775,7 +1884,8 @@ function AttendanceView({
     try {
       const res = await fetch(`/api/attendance/${id}`, { method: "DELETE" });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error ?? "Could not delete the record.");
+      if (!res.ok)
+        throw new Error(data?.error ?? "Could not delete the record.");
       setMessage("Record deleted.");
       att.reload();
     } catch (e) {
@@ -2336,7 +2446,7 @@ function ageFromDob(dob: string) {
 // "Other" + typed text -> "Other: typed text"
 function withOther(list: string[], other: string) {
   return list.map((x) =>
-    x === "Other" ? (other.trim() ? `Other: ${other.trim()}` : "Other") : x
+    x === "Other" ? (other.trim() ? `Other: ${other.trim()}` : "Other") : x,
   );
 }
 
@@ -2432,7 +2542,7 @@ function EnquiryForm({
   onCancel: () => void;
 }) {
   const [f, setF] = useState<EnquiryDraft>(() =>
-    enquiry ? draftFromEnquiry(enquiry) : emptyEnquiry()
+    enquiry ? draftFromEnquiry(enquiry) : emptyEnquiry(),
   );
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState("");
@@ -2455,7 +2565,7 @@ function EnquiryForm({
       | "preferredBatch"
       | "preferredDays"
       | "courseDuration",
-    option: string
+    option: string,
   ) => setF((x) => ({ ...x, [key]: x[key] === option ? "" : option }));
 
   const text = (v: string) => v.trim() || null;
@@ -2477,49 +2587,49 @@ function EnquiryForm({
       const res = await fetch(
         enquiry ? `/api/enquiries/forms/${enquiry.id}` : "/api/enquiries/forms",
         {
-        method: enquiry ? "PUT" : "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          enquiryDate: f.enquiryDate || todayStr(),
-          studentName: f.studentName.trim(),
-          dateOfBirth: text(f.dateOfBirth),
-          age: f.age.trim() ? Number(f.age) : null,
-          mobile: f.mobile.trim(),
-          whatsapp: text(f.whatsapp),
-          email: text(f.email),
-          guardianName: text(f.guardianName),
-          guardianMobile: text(f.guardianMobile),
-          address: text(f.address),
-          city: text(f.city),
-          pinCode: text(f.pinCode),
-          qualification: f.qualification
-            ? withOther([f.qualification], f.qualificationOther)[0]
-            : null,
-          institution: text(f.institution),
-          currentYear: text(f.currentYear),
-          courses: withOther(f.courses, f.courseOther),
-          knowledgeLevel: text(f.knowledgeLevel),
-          softwareKnown: text(f.softwareKnown),
-          hasComputer: f.hasComputer ? f.hasComputer === "Yes" : null,
-          trainingMode: text(f.trainingMode),
-          preferredBatch: text(f.preferredBatch),
-          preferredDays: text(f.preferredDays),
-          courseDuration: f.courseDuration
-            ? withOther([f.courseDuration], f.durationOther)[0]
-            : null,
-          expectedJoining: text(f.expectedJoining),
-          purposes: withOther(f.purposes, f.purposeOther),
-          sources: f.sources,
-          referredBy: text(f.referredBy),
-          additionalRequirements: text(f.additionalRequirements),
-          consent: f.consent,
-        }),
-        }
+          method: enquiry ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            enquiryDate: f.enquiryDate || todayStr(),
+            studentName: f.studentName.trim(),
+            dateOfBirth: text(f.dateOfBirth),
+            age: f.age.trim() ? Number(f.age) : null,
+            mobile: f.mobile.trim(),
+            whatsapp: text(f.whatsapp),
+            email: text(f.email),
+            guardianName: text(f.guardianName),
+            guardianMobile: text(f.guardianMobile),
+            address: text(f.address),
+            city: text(f.city),
+            pinCode: text(f.pinCode),
+            qualification: f.qualification
+              ? withOther([f.qualification], f.qualificationOther)[0]
+              : null,
+            institution: text(f.institution),
+            currentYear: text(f.currentYear),
+            courses: withOther(f.courses, f.courseOther),
+            knowledgeLevel: text(f.knowledgeLevel),
+            softwareKnown: text(f.softwareKnown),
+            hasComputer: f.hasComputer ? f.hasComputer === "Yes" : null,
+            trainingMode: text(f.trainingMode),
+            preferredBatch: text(f.preferredBatch),
+            preferredDays: text(f.preferredDays),
+            courseDuration: f.courseDuration
+              ? withOther([f.courseDuration], f.durationOther)[0]
+              : null,
+            expectedJoining: text(f.expectedJoining),
+            purposes: withOther(f.purposes, f.purposeOther),
+            sources: f.sources,
+            referredBy: text(f.referredBy),
+            additionalRequirements: text(f.additionalRequirements),
+            consent: f.consent,
+          }),
+        },
       );
       const data = await res.json().catch(() => ({}));
       if (!res.ok)
         throw new Error(
-          `${data?.error ?? "Could not save the enquiry."} (HTTP ${res.status})`
+          `${data?.error ?? "Could not save the enquiry."} (HTTP ${res.status})`,
         );
       onSaved(data.enquiryNo ?? enquiry?.enquiryNo ?? "");
     } catch (e) {
@@ -2530,7 +2640,9 @@ function EnquiryForm({
 
   return (
     <div className="card course-form">
-      <h2>{enquiry ? `Edit enquiry ${enquiry.enquiryNo}` : "New student enquiry"}</h2>
+      <h2>
+        {enquiry ? `Edit enquiry ${enquiry.enquiryNo}` : "New student enquiry"}
+      </h2>
       <p className="att-message">Learn. Create. Build your future.</p>
 
       <h3 className="enq-section">1. Student information</h3>
@@ -2556,7 +2668,10 @@ function EnquiryForm({
             type="date"
             value={f.dateOfBirth}
             onChange={(e) =>
-              set({ dateOfBirth: e.target.value, age: ageFromDob(e.target.value) })
+              set({
+                dateOfBirth: e.target.value,
+                age: ageFromDob(e.target.value),
+              })
             }
           />
         </label>
@@ -2619,7 +2734,9 @@ function EnquiryForm({
             placeholder="10-digit number"
             value={f.guardianMobile}
             onChange={(e) =>
-              set({ guardianMobile: e.target.value.replace(/\D/g, "").slice(0, 10) })
+              set({
+                guardianMobile: e.target.value.replace(/\D/g, "").slice(0, 10),
+              })
             }
           />
         </label>
@@ -2924,7 +3041,7 @@ function EnquiriesView({
         r.mobile.includes(q) ||
         r.enquiryNo.toLowerCase().includes(q) ||
         r.courses.some((c) => c.toLowerCase().includes(q))) &&
-      dateFilter.matches(r)
+      dateFilter.matches(r),
   );
 
   const today = todayStr();
@@ -2941,7 +3058,7 @@ function EnquiriesView({
     {
       label: "This month",
       value: show(
-        rows.filter((r) => r.enquiryDate.startsWith(today.slice(0, 7))).length
+        rows.filter((r) => r.enquiryDate.startsWith(today.slice(0, 7))).length,
       ),
       sub: `${MONTH_NAMES[Number(today.slice(5, 7)) - 1]} ${today.slice(0, 4)}`,
       icon: CalendarDays,
@@ -3241,7 +3358,9 @@ function AdmissionForm({
     if ([total, discount, paid].some((n) => !Number.isFinite(n) || n < 0))
       return setFormError("Fee amounts must be numbers of 0 or more.");
     if (balance < 0)
-      return setFormError("The amount paid is more than the fee after discount.");
+      return setFormError(
+        "The amount paid is more than the fee after discount.",
+      );
 
     setSaving(true);
     setFormError("");
@@ -3273,7 +3392,7 @@ function AdmissionForm({
       const data = await res.json().catch(() => ({}));
       if (!res.ok)
         throw new Error(
-          `${data?.error ?? "Could not save the admission."} (HTTP ${res.status})`
+          `${data?.error ?? "Could not save the admission."} (HTTP ${res.status})`,
         );
       onSaved(data.admissionNo ?? "");
     } catch (e) {
@@ -3301,7 +3420,10 @@ function AdmissionForm({
       <div className="course-form-grid">
         <label className="wide">
           Copy details from an enquiry (optional)
-          <select value={f.enquiryId} onChange={(e) => pickEnquiry(e.target.value)}>
+          <select
+            value={f.enquiryId}
+            onChange={(e) => pickEnquiry(e.target.value)}
+          >
             <option value="">— Not from an enquiry —</option>
             {enquiries.map((e) => (
               <option key={e.id} value={e.id}>
@@ -3404,7 +3526,10 @@ function AdmissionForm({
         </label>
         <label>
           Status
-          <select value={f.status} onChange={(e) => set({ status: e.target.value })}>
+          <select
+            value={f.status}
+            onChange={(e) => set({ status: e.target.value })}
+          >
             {ADM_STATUSES.map((st) => (
               <option key={st}>{st}</option>
             ))}
@@ -3579,7 +3704,7 @@ function AdmissionsView({
         value: count(
           oldRecords.rows.length + rows.length,
           oldReady && newReady,
-          oldRecords.error || error
+          oldRecords.error || error,
         ),
         sub: "Previous + new",
         icon: Users,
@@ -3630,7 +3755,7 @@ function AdmissionsView({
         r.mobile.includes(q) ||
         r.admissionNo.toLowerCase().includes(q) ||
         r.courseName.toLowerCase().includes(q)) &&
-      dateFilter.matches(r)
+      dateFilter.matches(r),
   );
 
   const month = todayStr().slice(0, 7);
@@ -3646,7 +3771,7 @@ function AdmissionsView({
     {
       label: "This month",
       value: show(
-        String(rows.filter((r) => r.admissionDate.startsWith(month)).length)
+        String(rows.filter((r) => r.admissionDate.startsWith(month)).length),
       ),
       sub: `${MONTH_NAMES[Number(month.slice(5)) - 1]} ${month.slice(0, 4)}`,
       icon: CalendarDays,
@@ -3816,7 +3941,7 @@ function AdmissionsView({
                         {admissionDetails(
                           r,
                           enquiries.find((e) => e.id === r.enquiryId)
-                            ?.enquiryNo ?? ""
+                            ?.enquiryNo ?? "",
                         ).map(([label, value]) => (
                           <div key={label}>
                             <span>{label}</span>
@@ -3836,15 +3961,532 @@ function AdmissionsView({
   );
 }
 
-// All batches, with details worked out from the student records
-function BatchesView({
+// ============================================================
+// BATCHES & SCHEDULE: system timetable (8 PCs per time slot) + batch list
+// ============================================================
+
+const SYSTEM_COUNT = 8;
+
+// "10:00 AM-11:00 AM" -> minutes from midnight, used to sort slots
+function startMinutes(timing: string) {
+  const m = /(\d{1,2})(?::(\d{2}))?\s*(AM|PM)/i.exec(timing);
+  if (!m) return 99999;
+  let h = Number(m[1]) % 12;
+  if (m[3].toUpperCase() === "PM") h += 12;
+  return h * 60 + Number(m[2] ?? 0);
+}
+
+type BatchTab = "timetable" | "batches";
+
+function BatchTabs({
+  tab,
+  setTab,
+}: {
+  tab: BatchTab;
+  setTab: (t: BatchTab) => void;
+}) {
+  return (
+    <div className="att-tabs">
+      {(
+        [
+          ["timetable", "System timetable"],
+          ["batches", "Batch list"],
+        ] as const
+      ).map(([key, label]) => (
+        <button
+          key={key}
+          type="button"
+          className={`course-btn ${tab === key ? "" : "ghost"}`}
+          onClick={() => setTab(key)}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+// Put a slot's students on the PCs: saved PC numbers first, the rest by name
+function seatSlot(list: Student[]) {
+  const sorted = [...list].sort((a, b) => a.name.localeCompare(b.name));
+  const seats: (Student | null)[] = Array(SYSTEM_COUNT).fill(null);
+  const rest: Student[] = [];
+  sorted.forEach((s) => {
+    const n = s.systemNo ?? 0;
+    if (n >= 1 && n <= SYSTEM_COUNT && !seats[n - 1]) seats[n - 1] = s;
+    else rest.push(s);
+  });
+  const overflow: Student[] = [];
+  rest.forEach((s) => {
+    const i = seats.indexOf(null);
+    if (i === -1) overflow.push(s);
+    else seats[i] = s;
+  });
+  return { seats, overflow };
+}
+
+type SlotDraft = Record<number, { systemNo: string; batchTiming: string }>;
+
+// Timetable: which student sits at which system (PC) in each time slot.
+// View shows the slot's details, Edit changes PC / timing, Update saves.
+function ScheduleView({
   students,
   loading,
   error,
+  tab,
+  setTab,
+  onChanged,
 }: {
   students: Student[];
   loading: boolean;
   error: string;
+  tab: BatchTab;
+  setTab: (t: BatchTab) => void;
+  onChanged: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [openSlot, setOpenSlot] = useState<string | null>(null);
+  const [editSlot, setEditSlot] = useState<string | null>(null);
+  const [draft, setDraft] = useState<SlotDraft>({});
+  const [saving, setSaving] = useState(false);
+  const [message, setMessage] = useState("");
+
+  // Completed students are not scheduled
+  const active = students.filter((s) => s.syllabusStatus !== "Completed");
+
+  const slotMap = new Map<string, Student[]>();
+  active.forEach((s) => {
+    const timing = s.batchTiming?.trim() || "Unassigned";
+    slotMap.set(timing, [...(slotMap.get(timing) ?? []), s]);
+  });
+
+  const slots = [...slotMap.entries()]
+    .map(([timing, list]) => {
+      const { seats, overflow } = seatSlot(list);
+      return { timing, seats, overflow, total: list.length };
+    })
+    .sort((a, b) => startMinutes(a.timing) - startMinutes(b.timing));
+
+  const slotNames = slots.map((s) => s.timing).filter((t) => t !== "Unassigned");
+
+  const q = query.toLowerCase();
+  const matches = (s: Student) =>
+    !q ||
+    s.name.toLowerCase().includes(q) ||
+    s.course.toLowerCase().includes(q);
+  const filtered = slots.filter(
+    (sl) =>
+      !q ||
+      sl.timing.toLowerCase().includes(q) ||
+      [...sl.seats, ...sl.overflow].some((s) => s && matches(s)),
+  );
+
+  const overCapacity = slots.filter((s) => s.overflow.length > 0).length;
+
+  const startEdit = (sl: (typeof slots)[number]) => {
+    const next: SlotDraft = {};
+    sl.seats.forEach((s, i) => {
+      if (s)
+        next[s.id] = {
+          systemNo: String(i + 1),
+          batchTiming: s.batchTiming ?? "",
+        };
+    });
+    sl.overflow.forEach((s) => {
+      next[s.id] = { systemNo: "", batchTiming: s.batchTiming ?? "" };
+    });
+    setDraft(next);
+    setEditSlot(sl.timing);
+    setOpenSlot(null);
+    setMessage("");
+  };
+
+  const cancelEdit = () => {
+    setEditSlot(null);
+    setDraft({});
+  };
+
+  const updateSlot = async (sl: (typeof slots)[number]) => {
+    const all = [...sl.seats.filter((s): s is Student => !!s), ...sl.overflow];
+
+    // A PC can only hold one student in a slot
+    const used = new Map<string, string>();
+    for (const s of all) {
+      const d = draft[s.id];
+      if (!d || !d.systemNo || d.batchTiming.trim() !== (s.batchTiming ?? ""))
+        continue; // moving to another slot is checked there
+      const other = used.get(d.systemNo);
+      if (other) {
+        setMessage(`PC ${d.systemNo} is given to both ${other} and ${s.name}.`);
+        return;
+      }
+      used.set(d.systemNo, s.name);
+    }
+
+    const changes = all
+      .map((s) => {
+        const d = draft[s.id];
+        const oldPc = String(
+          sl.seats.findIndex((x) => x?.id === s.id) + 1 || "",
+        );
+        const timing = d.batchTiming.trim();
+        const changed =
+          d.systemNo !== (oldPc === "0" ? "" : oldPc) ||
+          timing !== (s.batchTiming ?? "");
+        return changed
+          ? {
+              id: s.id,
+              systemNo: d.systemNo ? Number(d.systemNo) : null,
+              batchTiming: timing,
+            }
+          : null;
+      })
+      .filter((c): c is NonNullable<typeof c> => c !== null);
+
+    if (!changes.length) {
+      setMessage("Nothing was changed.");
+      return;
+    }
+    if (changes.some((c) => !c.batchTiming)) {
+      setMessage("Batch timing cannot be empty.");
+      return;
+    }
+
+    setSaving(true);
+    setMessage("");
+    try {
+      for (const c of changes) {
+        const res = await fetch(`/api/students/${c.id}`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            systemNo: c.systemNo,
+            batchTiming: c.batchTiming,
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok)
+          throw new Error(data?.error ?? "Could not update the timetable.");
+      }
+      setMessage(`Updated ${changes.length} student(s) in ${sl.timing}.`);
+      cancelEdit();
+      onChanged();
+    } catch (e) {
+      setMessage((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const colCount = SYSTEM_COUNT + 3;
+
+  return (
+    <div className="module-view">
+      <div className="eyebrow">
+        <span /> BATCH DETAILS
+      </div>
+      <h1>
+        Batches &amp; Schedule<span className="heading-dot">.</span>
+      </h1>
+      <p className="module-intro">
+        {loading
+          ? "Loading…"
+          : `${SYSTEM_COUNT} systems · ${slots.length} time slots · ${active.length} active students${
+              overCapacity ? ` · ${overCapacity} slot(s) over capacity` : ""
+            }.`}
+      </p>
+
+      <BatchTabs tab={tab} setTab={setTab} />
+
+      <div className="table-toolbar">
+        <div className="search-box">
+          <Search size={16} />
+          <input
+            placeholder="Search by student, course or timing"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+      </div>
+
+      {message && <p className="att-message">{message}</p>}
+
+      <datalist id="slot-names">
+        {slotNames.map((t) => (
+          <option key={t} value={t} />
+        ))}
+      </datalist>
+
+      <div className="card table-card">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Time slot</th>
+              {Array.from({ length: SYSTEM_COUNT }, (_, i) => (
+                <th key={i}>PC {i + 1}</th>
+              ))}
+              <th>Students</th>
+              <th />
+            </tr>
+          </thead>
+          <tbody>
+            {error && (
+              <tr>
+                <td colSpan={colCount} className="empty">
+                  {error}
+                </td>
+              </tr>
+            )}
+            {!error && !loading && filtered.length === 0 && (
+              <tr>
+                <td colSpan={colCount} className="empty">
+                  No schedule found.
+                </td>
+              </tr>
+            )}
+            {filtered.map((sl) => {
+              const editing = editSlot === sl.timing;
+              const members = [
+                ...sl.seats.filter((s): s is Student => !!s),
+                ...sl.overflow,
+              ];
+              return (
+                <Fragment key={sl.timing}>
+                  <tr>
+                    <td>
+                      <strong>{sl.timing}</strong>
+                    </td>
+                    {sl.seats.map((s, i) => (
+                      <td
+                        key={i}
+                        style={
+                          q && s && matches(s)
+                            ? { background: "#eaf0e7" }
+                            : undefined
+                        }
+                      >
+                        {s ? (
+                          <>
+                            <strong>{s.name}</strong>
+                            <div style={{ fontSize: 12, opacity: 0.7 }}>
+                              {s.course}
+                            </div>
+                          </>
+                        ) : (
+                          <span style={{ opacity: 0.4 }}>Free</span>
+                        )}
+                      </td>
+                    ))}
+                    <td>
+                      <span
+                        className={
+                          sl.overflow.length
+                            ? "att-pill att-Absent"
+                            : "status status-active"
+                        }
+                      >
+                        {sl.total} / {SYSTEM_COUNT}
+                      </span>
+                    </td>
+                    <td>
+                      <div className="att-actions">
+                        {editing ? (
+                          <>
+                            <button
+                              type="button"
+                              className="course-btn enq-view-btn"
+                              disabled={saving}
+                              onClick={() => updateSlot(sl)}
+                            >
+                              {saving ? "Saving…" : "Update"}
+                            </button>
+                            <button
+                              type="button"
+                              className="course-btn ghost enq-view-btn"
+                              disabled={saving}
+                              onClick={cancelEdit}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <>
+                            <button
+                              type="button"
+                              className="course-btn ghost enq-view-btn"
+                              onClick={() => {
+                                setOpenSlot((t) =>
+                                  t === sl.timing ? null : sl.timing,
+                                );
+                                cancelEdit();
+                              }}
+                            >
+                              {openSlot === sl.timing ? "Hide" : "View"}
+                            </button>
+                            <button
+                              type="button"
+                              className="course-btn ghost enq-view-btn"
+                              onClick={() => startEdit(sl)}
+                            >
+                              Edit
+                            </button>
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+
+                  {sl.overflow.length > 0 && !editing && (
+                    <tr>
+                      <td colSpan={colCount}>
+                        <strong>Over capacity – needs another slot:</strong>{" "}
+                        {sl.overflow
+                          .map((s) => `${s.name} (${s.course})`)
+                          .join(", ")}
+                      </td>
+                    </tr>
+                  )}
+
+                  {openSlot === sl.timing && !editing && (
+                    <tr>
+                      <td colSpan={colCount}>
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Student</th>
+                              <th>Course</th>
+                              <th>System</th>
+                              <th>Syllabus status</th>
+                              <th>Tests</th>
+                              <th>Added on</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {members.map((s) => {
+                              const pc = sl.seats.findIndex(
+                                (x) => x?.id === s.id,
+                              );
+                              return (
+                                <tr key={s.id}>
+                                  <td>
+                                    <strong>{s.name}</strong>
+                                  </td>
+                                  <td>{s.course}</td>
+                                  <td>{pc >= 0 ? `PC ${pc + 1}` : "No system"}</td>
+                                  <td>{s.syllabusStatus ?? "—"}</td>
+                                  <td>{s.testsConducted ?? "—"}</td>
+                                  <td>
+                                    {new Date(s.createdAt).toLocaleDateString(
+                                      "en-IN",
+                                    )}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </td>
+                    </tr>
+                  )}
+
+                  {editing && (
+                    <tr>
+                      <td colSpan={colCount}>
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Student</th>
+                              <th>Course</th>
+                              <th>System</th>
+                              <th>Batch timing</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {members.map((s) => {
+                              const d = draft[s.id];
+                              if (!d) return null;
+                              return (
+                                <tr key={s.id}>
+                                  <td>
+                                    <strong>{s.name}</strong>
+                                  </td>
+                                  <td>{s.course}</td>
+                                  <td>
+                                    <select
+                                      aria-label={`System for ${s.name}`}
+                                      value={d.systemNo}
+                                      onChange={(e) =>
+                                        setDraft((x) => ({
+                                          ...x,
+                                          [s.id]: {
+                                            ...x[s.id],
+                                            systemNo: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                    >
+                                      <option value="">No system</option>
+                                      {Array.from(
+                                        { length: SYSTEM_COUNT },
+                                        (_, i) => (
+                                          <option key={i} value={String(i + 1)}>
+                                            PC {i + 1}
+                                          </option>
+                                        ),
+                                      )}
+                                    </select>
+                                  </td>
+                                  <td>
+                                    <input
+                                      list="slot-names"
+                                      aria-label={`Batch timing for ${s.name}`}
+                                      value={d.batchTiming}
+                                      onChange={(e) =>
+                                        setDraft((x) => ({
+                                          ...x,
+                                          [s.id]: {
+                                            ...x[s.id],
+                                            batchTiming: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                    />
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p className="att-message">
+        Click Edit to change a student&apos;s PC or move them to another time
+        slot, then Update to save. Completed students are not scheduled.
+      </p>
+    </div>
+  );
+}
+
+// The batch list, worked out from the student records
+function BatchListView({
+  students,
+  loading,
+  error,
+  tab,
+  setTab,
+}: {
+  students: Student[];
+  loading: boolean;
+  error: string;
+  tab: BatchTab;
+  setTab: (t: BatchTab) => void;
 }) {
   const [query, setQuery] = useState("");
 
@@ -3857,7 +4499,7 @@ function BatchesView({
   const batchList = [...grouped.entries()]
     .map(([timing, list]) => {
       const completed = list.filter(
-        (s) => s.syllabusStatus === "Completed"
+        (s) => s.syllabusStatus === "Completed",
       ).length;
       const latest = list
         .map((s) => new Date(s.createdAt).getTime())
@@ -3879,7 +4521,7 @@ function BatchesView({
   const filtered = batchList.filter(
     (b) =>
       b.timing.toLowerCase().includes(q) ||
-      b.courses.some((c) => c.toLowerCase().includes(q))
+      b.courses.some((c) => c.toLowerCase().includes(q)),
   );
 
   return (
@@ -3895,6 +4537,8 @@ function BatchesView({
           ? "Loading…"
           : `${filtered.length} of ${batchList.length} batches shown.`}
       </p>
+
+      <BatchTabs tab={tab} setTab={setTab} />
 
       <div className="table-toolbar">
         <div className="search-box">
@@ -3957,12 +4601,81 @@ function BatchesView({
   );
 }
 
+// Batches & Schedule page: system timetable (default) + batch list
+function BatchesView({
+  students,
+  loading,
+  error,
+  onChanged,
+}: {
+  students: Student[];
+  loading: boolean;
+  error: string;
+  onChanged: () => void;
+}) {
+  const [tab, setTab] = useState<BatchTab>("timetable");
+
+  return tab === "timetable" ? (
+    <ScheduleView
+      students={students}
+      loading={loading}
+      error={error}
+      tab={tab}
+      setTab={setTab}
+      onChanged={onChanged}
+    />
+  ) : (
+    <BatchListView
+      students={students}
+      loading={loading}
+      error={error}
+      tab={tab}
+      setTab={setTab}
+    />
+  );
+}
+
 function toNumber(value: unknown) {
   const n = Number(String(value ?? "").replace(/[^0-9.-]/g, ""));
   return Number.isFinite(n) ? n : 0;
 }
 
 const rupee = (n: number) => `₹${n.toLocaleString("en-IN")}`;
+
+// Paid / remaining totals from the previous admission records (columns found by name).
+// Returns null when rows exist but the paid/remaining columns can't be found.
+function oldFeeTotals(rows: Row[]) {
+  if (!rows.length) return { paid: 0, remaining: 0 };
+  const keys = Object.keys(rows[0]);
+  const paidKey =
+    keys.find(
+      (k) =>
+        /paid|received|collected/i.test(k) &&
+        !/unpaid|remain|balance|due|pending/i.test(k),
+    ) ?? null;
+  const remainingKey =
+    keys.find((k) => /remain|balance|pending|due|unpaid/i.test(k)) ?? null;
+  const totalKey =
+    keys.find(
+      (k) =>
+        /total|course.?fee|^fees?$|fee.?amount/i.test(k) &&
+        k !== paidKey &&
+        k !== remainingKey,
+    ) ?? null;
+
+  if (!paidKey || (!remainingKey && !totalKey)) return null;
+
+  let paid = 0;
+  let remaining = 0;
+  rows.forEach((row) => {
+    const p = toNumber(row[paidKey]);
+    paid += p;
+    remaining += remainingKey
+      ? toNumber(row[remainingKey])
+      : Math.max(toNumber(row[totalKey!]) - p, 0);
+  });
+  return { paid, remaining };
+}
 
 // Paid and remaining fees, taken from the admission records
 function FeesView({
@@ -3983,7 +4696,7 @@ function FeesView({
     keys.find(
       (k) =>
         /paid|received|collected/i.test(k) &&
-        !/unpaid|remain|balance|due|pending/i.test(k)
+        !/unpaid|remain|balance|due|pending/i.test(k),
     ) ?? null;
   const remainingKey =
     keys.find((k) => /remain|balance|pending|due|unpaid/i.test(k)) ?? null;
@@ -3992,7 +4705,7 @@ function FeesView({
       (k) =>
         /total|course.?fee|^fees?$|fee.?amount/i.test(k) &&
         k !== paidKey &&
-        k !== remainingKey
+        k !== remainingKey,
     ) ?? null;
 
   const canCompute = !!paidKey && (!!remainingKey || !!totalKey);
@@ -4015,7 +4728,7 @@ function FeesView({
 
   const q = query.toLowerCase();
   const filtered = records.filter(
-    (r) => !q || r.name.toLowerCase().includes(q) || r.id.includes(q)
+    (r) => !q || r.name.toLowerCase().includes(q) || r.id.includes(q),
   );
   const totalPaid = filtered.reduce((sum, r) => sum + r.paid, 0);
   const totalRemaining = filtered.reduce((sum, r) => sum + r.remaining, 0);
@@ -4175,7 +4888,7 @@ function ModuleView({
 export default function EduDashboard() {
   const [active, setActive] = useState("Dashboard");
   const [open, setOpen] = useState(false);
-  const { students, loading, error } = useStudents();
+  const { students, loading, error, reload: reloadStudents } = useStudents();
   const admissions = useEnquiries();
   const courseData = useCourses();
   const enquiryData = useStudentEnquiries();
@@ -4204,6 +4917,10 @@ export default function EduDashboard() {
               loading={loading}
               enquiries={enquiryData.rows}
               enquiriesLoading={enquiryData.loading}
+              oldAdmissions={admissions.rows}
+              newAdmissions={newAdmissions.rows}
+              feesLoading={admissions.loading || newAdmissions.loading}
+              feesError={!!admissions.error || !!newAdmissions.error}
             />
           ) : active === "Enquiries" ? (
             <EnquiriesView
@@ -4221,7 +4938,7 @@ export default function EduDashboard() {
               courses={courseData.courses}
               enquiries={enquiryData.rows}
               batchOptions={Array.from(
-                new Set(students.map((s) => s.batchTiming).filter(Boolean))
+                new Set(students.map((s) => s.batchTiming).filter(Boolean)),
               )}
               oldRecords={admissions}
             />
@@ -4243,6 +4960,7 @@ export default function EduDashboard() {
               students={students}
               loading={loading}
               error={error}
+              onChanged={reloadStudents}
             />
           ) : active === "Fees & Payments" ? (
             <FeesView
@@ -4251,11 +4969,7 @@ export default function EduDashboard() {
               error={admissions.error}
             />
           ) : active === "Students" ? (
-            <StudentsView
-              students={students}
-              loading={loading}
-              error={error}
-            />
+            <StudentsView students={students} loading={loading} error={error} />
           ) : (
             <ModuleView active={active} setActive={setActive} />
           )}
