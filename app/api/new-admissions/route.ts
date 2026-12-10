@@ -1,7 +1,4 @@
-// Save as: app/api/new-admissions/route.ts   (or src/app/api/new-admissions/route.ts if you use src/)
-// The file name must be exactly "route.ts".
-// GET = list, POST = add, PUT = edit (the admission id is sent in the request body).
-// NOTE: change the import to match your other API routes (node-postgres `pool` assumed).
+
 import { NextResponse } from "next/server";
 import { pool } from "@/lib/db";
 
@@ -18,9 +15,6 @@ const money = (v: unknown) => {
   return Number.isInteger(n) && n >= 0 ? n : null;
 };
 
-// Checks the form data (same rules for add and edit).
-// Returns either { error } or { data } where data is column -> value.
-// Column names are fixed here, never taken from the request.
 function parseAdmission(
   b: Record<string, unknown>
 ): { error: string } | { data: Record<string, unknown> } {

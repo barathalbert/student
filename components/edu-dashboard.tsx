@@ -1,6 +1,12 @@
 "use client";
 
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import Image from "next/image";
 import SignOut from "@/components/sign-out";
 import {
@@ -574,11 +580,12 @@ function findDateKey(rows: Record<string, unknown>[]) {
   );
 }
 
-// One fetch of the "students" table, shown on the Admissions page
+// One fetch of the previous admission records; reload() refetches
 function useEnquiries() {
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [version, setVersion] = useState(0);
 
   useEffect(() => {
     fetch("/api/enquiries")
@@ -587,14 +594,102 @@ function useEnquiries() {
         if (!r.ok) throw new Error(data?.error ?? "Request failed");
         return data as Row[];
       })
-      .then(setRows)
+      .then((data) => {
+        setRows(data);
+        setError("");
+      })
       .catch((e: Error) =>
         setError(`Could not load records. ${e.message ?? ""}`.trim()),
       )
       .finally(() => setLoading(false));
-  }, []);
+  }, [version]);
 
-  return { rows, loading, error };
+  return { rows, loading, error, reload: () => setVersion((v) => v + 1) };
+}
+
+// Settings popover: shows the login session and the sign-out button
+function SettingsMenu() {
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState<string | null>(null);
+  const [since, setSince] = useState("");
+  const ref = useRef<HTMLDivElement>(null);
+
+  // Load session info each time the menu opens
+  useEffect(() => {
+    if (!open) return;
+
+    // Assumption: NextAuth-style endpoint. Adjust if your auth differs.
+    fetch("/api/auth/session")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s) => setEmail(s?.user?.email ?? s?.user?.name ?? null))
+      .catch(() => setEmail(null));
+
+    // Approximate login time: first time this tab opened the menu
+    try {
+      let t = sessionStorage.getItem("greenefx-login-at");
+      if (!t) {
+        t = new Date().toISOString();
+        sessionStorage.setItem("greenefx-login-at", t);
+      }
+      setSince(
+        new Date(t).toLocaleString("en-IN", {
+          dateStyle: "medium",
+          timeStyle: "short",
+        }),
+      );
+    } catch {
+      setSince("");
+    }
+  }, [open]);
+
+  // Close on outside click or Escape
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (ref.current && !ref.current.contains(e.target as Node))
+        setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  return (
+    <div className="settings-menu" ref={ref}>
+      <button
+        type="button"
+        className="settings-trigger"
+        onClick={() => setOpen((v) => !v)}
+        aria-label="Settings"
+        aria-expanded={open}
+        aria-haspopup="menu"
+      >
+        <Settings size={16} />
+      </button>
+      {open && (
+        <div className="settings-popover" role="menu">
+          <div className="settings-session">
+            <span className="settings-label">LOGIN SESSION</span>
+            <strong>{email ?? "Signed in"}</strong>
+            {since && <small>Logged in since {since}</small>}
+            <small className="settings-active">
+              <i /> Active session
+            </small>
+          </div>
+          <div className="settings-divider" />
+          <div className="settings-signout">
+            <SignOut />
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function Sidebar({
@@ -638,15 +733,7 @@ function Sidebar({
             <X size={19} />
           </button>
         </div>
-        <div className="workspace">
-          <div className="workspace-icon">G</div>
-          <div>
-            <strong>GreenEFX IT Training</strong>
-            <span>Management workspace</span>
-          </div>
-          <ChevronDown size={15} />
-        </div>
-        <div className="nav-label">WORKSPACE</div>
+
         <nav aria-label="Main navigation" className="nav-list">
           {navigation.map(({ label, icon: Icon }) => (
             <button
@@ -682,7 +769,7 @@ function Sidebar({
               <strong>GreenEFX Admin</strong>
               <span>Management workspace</span>
             </div>
-            <Settings size={16} />
+            <SettingsMenu />
           </div>
         </div>
       </aside>
@@ -1135,10 +1222,9 @@ function Dashboard({
         </section>
       </div>
       <footer className="footer">
-        <span>
-          © GreenEFX <i /> Built for every step of the journey.
-        </span>
-        <span>Internal concept preview</span>
+        <p className="powered-by">
+          Powered by <span>GreenEFX</span>
+        </p>
       </footer>
     </>
   );
@@ -1299,6 +1385,8 @@ function RecordsView({
   loading,
   error,
   extra,
+  onEdit,
+  idKey = "id",
 }: {
   eyebrow: string;
   title: string;
@@ -1308,10 +1396,14 @@ function RecordsView({
   loading: boolean;
   error: string;
   extra?: ReactNode;
+  onEdit?: (row: Row) => void; // when given, each row gets View and Edit buttons
+  idKey?: string; // column that identifies a row (e.g. "sno")
 }) {
   const [query, setQuery] = useState("");
+  const [openKey, setOpenKey] = useState<string | null>(null);
 
   const columns = rows.length ? Object.keys(rows[0]) : [];
+  const colSpan = Math.max(columns.length, 1) + (onEdit ? 1 : 0);
 
   const filtered = rows.filter((row) => {
     const q = query.toLowerCase();
@@ -1356,30 +1448,75 @@ function RecordsView({
               {columns.map((c) => (
                 <th key={c}>{toLabel(c)}</th>
               ))}
+              {onEdit && <th />}
             </tr>
           </thead>
           <tbody>
             {error && (
               <tr>
-                <td colSpan={Math.max(columns.length, 1)} className="empty">
+                <td colSpan={colSpan} className="empty">
                   {error}
                 </td>
               </tr>
             )}
             {!error && !loading && filtered.length === 0 && (
               <tr>
-                <td colSpan={Math.max(columns.length, 1)} className="empty">
+                <td colSpan={colSpan} className="empty">
                   {emptyText}
                 </td>
               </tr>
             )}
-            {filtered.map((row, i) => (
-              <tr key={String(row.id ?? i)}>
-                {columns.map((c) => (
-                  <td key={c}>{formatCell(row[c])}</td>
-                ))}
-              </tr>
-            ))}
+            {filtered.map((row, i) => {
+              const key = String(row[idKey] ?? i);
+              return (
+                <Fragment key={key}>
+                  <tr>
+                    {columns.map((c) => (
+                      <td key={c}>{formatCell(row[c])}</td>
+                    ))}
+                    {onEdit && (
+                      <td>
+                        <div className="att-actions">
+                          <button
+                            type="button"
+                            className="course-btn ghost enq-view-btn"
+                            onClick={() =>
+                              setOpenKey((k) => (k === key ? null : key))
+                            }
+                          >
+                            {openKey === key ? "Hide" : "View"}
+                          </button>
+                          <button
+                            type="button"
+                            className="course-btn ghost enq-view-btn"
+                            onClick={() => {
+                              onEdit(row);
+                              window.scrollTo({ top: 0, behavior: "smooth" });
+                            }}
+                          >
+                            Edit
+                          </button>
+                        </div>
+                      </td>
+                    )}
+                  </tr>
+                  {onEdit && openKey === key && (
+                    <tr>
+                      <td colSpan={colSpan}>
+                        <div className="enq-details">
+                          {columns.map((c) => (
+                            <div key={c}>
+                              <span>{toLabel(c)}</span>
+                              <strong>{formatCell(row[c])}</strong>
+                            </div>
+                          ))}
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -3395,26 +3532,26 @@ function AdmissionForm({
         method: admission ? "PUT" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-            id: admission?.id,
-            admissionDate: f.admissionDate || todayStr(),
-            enquiryId: f.enquiryId ? Number(f.enquiryId) : null,
-            studentName: f.studentName.trim(),
-            dateOfBirth: text(f.dateOfBirth),
-            mobile: f.mobile.trim(),
-            email: text(f.email),
-            guardianName: text(f.guardianName),
-            guardianMobile: text(f.guardianMobile),
-            address: text(f.address),
-            courseName: f.courseName.trim(),
-            batchTiming: text(f.batchTiming),
-            joiningDate: text(f.joiningDate),
-            totalFee: total,
-            discount,
-            feePaid: paid,
-            paymentMode: text(f.paymentMode),
-            status: f.status,
-            notes: text(f.notes),
-          }),
+          id: admission?.id,
+          admissionDate: f.admissionDate || todayStr(),
+          enquiryId: f.enquiryId ? Number(f.enquiryId) : null,
+          studentName: f.studentName.trim(),
+          dateOfBirth: text(f.dateOfBirth),
+          mobile: f.mobile.trim(),
+          email: text(f.email),
+          guardianName: text(f.guardianName),
+          guardianMobile: text(f.guardianMobile),
+          address: text(f.address),
+          courseName: f.courseName.trim(),
+          batchTiming: text(f.batchTiming),
+          joiningDate: text(f.joiningDate),
+          totalFee: total,
+          discount,
+          feePaid: paid,
+          paymentMode: text(f.paymentMode),
+          status: f.status,
+          notes: text(f.notes),
+        }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok)
@@ -3666,7 +3803,158 @@ function admissionDetails(a: Admission, enquiryNo: string): [string, string][] {
   ];
 }
 
-// Admissions: add and edit admissions (saved to the database); old records stay in a second tab
+// "2006-12-02" or "2006-12-02T00:00:00.000Z" -> "2006-12-02" (for date inputs)
+function toDateInput(value: unknown) {
+  const p = getDateParts(value);
+  if (!p) return "";
+  return `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`;
+}
+
+// Editor for previous admission records (fields come from the data)
+function OldAdmissionForm({
+  row,
+  idKey,
+  onSaved,
+  onCancel,
+}: {
+  row: Row;
+  idKey: string;
+  onSaved: () => void;
+  onCancel: () => void;
+}) {
+  // Skip the key column, created / updated timestamps and nested objects
+  const keys = Object.keys(row).filter(
+    (k) =>
+      k !== idKey &&
+      !/created|updated/i.test(k) &&
+      (row[k] === null || typeof row[k] !== "object"),
+  );
+
+  const kindOf = (k: string) => {
+    if (/dob|doj|date/i.test(k)) return "date";
+    if (/fee|paid|balance|amount/i.test(k)) return "number";
+    return "text";
+  };
+
+  const initial = Object.fromEntries(
+    keys.map((k) => [
+      k,
+      kindOf(k) === "date" ? toDateInput(row[k]) : String(row[k] ?? ""),
+    ]),
+  ) as Record<string, string>;
+
+  const [f, setF] = useState<Record<string, string>>(initial);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  // Balance = Course fee - Paid
+  const feeKey = keys.find((k) => /fee/i.test(k) && !/paid|balance/i.test(k));
+  const paidKey = keys.find((k) => /paid/i.test(k));
+  const balanceKey = keys.find((k) => /balance/i.test(k));
+
+  const change = (k: string, value: string) =>
+    setF((x) => {
+      const next = { ...x, [k]: value };
+      if (balanceKey && feeKey && paidKey && (k === feeKey || k === paidKey)) {
+        const bal = Number(next[feeKey] || 0) - Number(next[paidKey] || 0);
+        next[balanceKey] = Number.isFinite(bal) ? bal.toFixed(2) : "";
+      }
+      return next;
+    });
+
+  const save = async () => {
+    // Send only the fields that were changed
+    const changes: Record<string, unknown> = {};
+    for (const k of keys) {
+      if (f[k] === initial[k]) continue;
+      const s = f[k].trim();
+      if (kindOf(k) === "number") {
+        if (s && !Number.isFinite(Number(s)))
+          return setFormError(`${toLabel(k)} must be a number.`);
+        changes[k] = s ? Number(s) : null;
+      } else {
+        changes[k] = s || null;
+      }
+    }
+    if (!Object.keys(changes).length)
+      return setFormError("Nothing was changed.");
+
+    if (feeKey && paidKey && Number(f[paidKey] || 0) > Number(f[feeKey] || 0))
+      return setFormError("Paid amount is more than the course fee.");
+
+    setSaving(true);
+    setFormError("");
+    try {
+      const res = await fetch(
+        `/api/enquiries/${encodeURIComponent(String(row[idKey]))}?key=${encodeURIComponent(idKey)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(changes),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok)
+        throw new Error(
+          `${data?.error ?? "Could not update the record."} (HTTP ${res.status})`,
+        );
+      onSaved();
+    } catch (e) {
+      setFormError((e as Error).message);
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="card course-form">
+      <h2>
+        Edit previous admission · {toLabel(idKey)} {String(row[idKey])}
+      </h2>
+      <div className="course-form-grid">
+        {keys.map((k) => {
+          const kind = kindOf(k);
+          return (
+            <label key={k} className={/address/i.test(k) ? "wide" : undefined}>
+              {toLabel(k)}
+              <input
+                type={
+                  kind === "number" ? "number" : kind === "date" ? "date" : "text"
+                }
+                step={kind === "number" ? "0.01" : undefined}
+                min={kind === "number" ? "0" : undefined}
+                readOnly={k === balanceKey}
+                value={f[k]}
+                onChange={(e) => change(k, e.target.value)}
+              />
+            </label>
+          );
+        })}
+      </div>
+
+      {formError && <p className="course-form-error">{formError}</p>}
+      <div className="course-form-actions">
+        <button
+          type="button"
+          className="course-btn"
+          onClick={save}
+          disabled={saving}
+        >
+          {saving ? "Saving…" : "Update record"}
+        </button>
+        <button
+          type="button"
+          className="course-btn ghost"
+          onClick={onCancel}
+          disabled={saving}
+        >
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Admissions: add and edit new admissions; previous records can be viewed and edited in a second tab
 function AdmissionsView({
   rows,
   loading,
@@ -3684,7 +3972,12 @@ function AdmissionsView({
   courses: Course[];
   enquiries: Enquiry[];
   batchOptions: string[];
-  oldRecords: { rows: Row[]; loading: boolean; error: string };
+  oldRecords: {
+    rows: Row[];
+    loading: boolean;
+    error: string;
+    reload: () => void;
+  };
 }) {
   const [tab, setTab] = useState<"new" | "old">("new");
   const [query, setQuery] = useState("");
@@ -3692,7 +3985,14 @@ function AdmissionsView({
   const [message, setMessage] = useState("");
   const [openId, setOpenId] = useState<number | null>(null);
   const [editing, setEditing] = useState<Admission | null>(null);
+  const [editingOld, setEditingOld] = useState<Row | null>(null);
+  const [oldMessage, setOldMessage] = useState("");
   const dateFilter = useDateFilter(rows, (r) => r.admissionDate);
+
+  // Previous records are identified by their Sno / id column
+  const oldKeys = oldRecords.rows.length ? Object.keys(oldRecords.rows[0]) : [];
+  const oldIdKey =
+    oldKeys.find((k) => /^(id|sno)$/i.test(k)) ?? oldKeys[0] ?? "id";
 
   const tabs = (
     <div className="att-tabs">
@@ -3757,9 +4057,28 @@ function AdmissionsView({
         rows={oldRecords.rows}
         loading={oldRecords.loading}
         error={oldRecords.error}
+        idKey={oldIdKey}
+        onEdit={(r) => {
+          setEditingOld(r);
+          setOldMessage("");
+        }}
         extra={
           <>
             {tabs}
+            {oldMessage && <p className="att-message">{oldMessage}</p>}
+            {editingOld && (
+              <OldAdmissionForm
+                key={String(editingOld[oldIdKey])}
+                row={editingOld}
+                idKey={oldIdKey}
+                onCancel={() => setEditingOld(null)}
+                onSaved={() => {
+                  setEditingOld(null);
+                  setOldMessage("Previous admission record updated.");
+                  oldRecords.reload();
+                }}
+              />
+            )}
             <div className="metrics-grid">
               {oldStats.map(({ label, value, sub, icon: Icon, tone }) => (
                 <article className="metric-card" key={label}>
@@ -3974,10 +4293,7 @@ function AdmissionsView({
                     <span className={statusClass(r.status)}>{r.status}</span>
                   </td>
                   <td>
-                    <div
-                      className="att-actions"
-                     
-                    >
+                    <div className="att-actions">
                       <button
                         type="button"
                         className="course-btn ghost enq-view-btn"
@@ -4135,7 +4451,9 @@ function ScheduleView({
     })
     .sort((a, b) => startMinutes(a.timing) - startMinutes(b.timing));
 
-  const slotNames = slots.map((s) => s.timing).filter((t) => t !== "Unassigned");
+  const slotNames = slots
+    .map((s) => s.timing)
+    .filter((t) => t !== "Unassigned");
 
   const q = query.toLowerCase();
   const matches = (s: Student) =>
@@ -4440,7 +4758,9 @@ function ScheduleView({
                                     <strong>{s.name}</strong>
                                   </td>
                                   <td>{s.course}</td>
-                                  <td>{pc >= 0 ? `PC ${pc + 1}` : "No system"}</td>
+                                  <td>
+                                    {pc >= 0 ? `PC ${pc + 1}` : "No system"}
+                                  </td>
                                   <td>{s.syllabusStatus ?? "—"}</td>
                                   <td>{s.testsConducted ?? "—"}</td>
                                   <td>
@@ -4961,6 +5281,16 @@ export default function EduDashboard() {
   const courseData = useCourses();
   const enquiryData = useStudentEnquiries();
   const newAdmissions = useAdmissions();
+
+  // Back/Forward can restore this page from the browser's cache without asking
+  // the server again. Reload in that case so the login check runs.
+  useEffect(() => {
+    const onShow = (e: PageTransitionEvent) => {
+      if (e.persisted) window.location.reload();
+    };
+    window.addEventListener("pageshow", onShow);
+    return () => window.removeEventListener("pageshow", onShow);
+  }, []);
 
   return (
     <div className="app-shell">
