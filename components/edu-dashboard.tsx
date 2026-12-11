@@ -31,6 +31,7 @@ import {
   UserRoundPlus,
   Wallet,
   X,
+  User,
 } from "lucide-react";
 
 const navigation = [
@@ -183,9 +184,11 @@ const metrics = [
   },
 ];
 
-const coursePalette = ["#27865d", "#75b796", "#aacfb9", "#d6e8d8", "#eaf0e7"];
+const coursePalette = ["#22865d", "#75b796", "#aacfb9", "#d6e8d8", "#eaf0e7"];
 
 type Student = {
+  mobile: string;
+  phone: string;
   id: number;
   name: string;
   course: string;
@@ -193,6 +196,8 @@ type Student = {
   syllabusStatus: string | null;
   testsConducted: number | null;
   systemNo?: number | null; // saved PC number (1-8) in the batch slot
+  address?: string | null; // NEW: student's address (from /api/students)
+  photoUrl?: string | null; // NEW: student's photo URL (from /api/students)
   createdAt: string;
 };
 
@@ -286,6 +291,58 @@ function todayStr() {
 // 2026-12-04 -> 04/12/2026
 function fmtDate(value: string) {
   return value.split("-").reverse().join("/");
+}
+
+// true when a YYYY-MM-DD date falls on a Sunday (holiday)
+function isSunday(value: string) {
+  const [y, m, d] = value.split("-").map(Number);
+  if (!y || !m || !d) return false;
+  return new Date(y, m - 1, d).getDay() === 0;
+}
+
+// the day before a YYYY-MM-DD date
+function previousDay(value: string) {
+  const [y, m, d] = value.split("-").map(Number);
+  const dt = new Date(y, m - 1, d - 1);
+  const mm = String(dt.getMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getDate()).padStart(2, "0");
+  return `${dt.getFullYear()}-${mm}-${dd}`;
+}
+
+const SUNDAY_MESSAGE = "Sunday is a holiday. Please choose another date.";
+
+function parseYMD(value: string) {
+  const [y, m, d] = value.split("-").map(Number);
+  return y && m && d ? new Date(y, m - 1, d) : undefined;
+}
+
+function toYMD(d: Date) {
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
+// Calendar popup where every Sunday is greyed out and cannot be clicked
+function NoSundayDatePicker({
+  value,
+  onChange,
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  ariaLabel: string;
+}) {
+  return (
+    <input
+      type="date"
+      aria-label={ariaLabel}
+      value={value}
+      onChange={(e) => {
+        const nextValue = e.target.value;
+        if (nextValue && !isSunday(nextValue)) onChange(nextValue);
+      }}
+    />
+  );
 }
 
 // Mon-Sat days in a month (Sundays are holidays), like the attendance sheet
@@ -607,6 +664,24 @@ function useEnquiries() {
   return { rows, loading, error, reload: () => setVersion((v) => v + 1) };
 }
 
+// Logged-in user's display name (falls back to "Admin")
+function useSessionName() {
+  const [name, setName] = useState("Admin");
+
+  useEffect(() => {
+    // Same NextAuth-style endpoint used by SettingsMenu
+    fetch("/api/auth/session")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((s) => {
+        const who = String(s?.user?.name || s?.user?.email || "").trim();
+        if (who) setName(who);
+      })
+      .catch(() => {});
+  }, []);
+
+  return name;
+}
+
 // Settings popover: shows the login session and the sign-out button
 function SettingsMenu() {
   const [open, setOpen] = useState(false);
@@ -705,6 +780,7 @@ function Sidebar({
   setOpen: (value: boolean) => void;
   admissionCount: string;
 }) {
+  const userName = useSessionName();
   return (
     <>
       {open && (
@@ -745,7 +821,7 @@ function Sidebar({
               }}
               aria-current={active === label ? "page" : undefined}
             >
-              <Icon size={17} strokeWidth={1.8} />
+              <Icon size={22} strokeWidth={1.8} />
               <span>{label}</span>
               {label === "Admissions" && (
                 <span className="nav-count">{admissionCount}</span>
@@ -756,7 +832,7 @@ function Sidebar({
         <div className="sidebar-bottom">
           <div className="help-card">
             <div className="help-icon">
-              <CircleHelp size={17} />
+              <CircleHelp size={22} />
             </div>
             <div>
               <strong>Need a hand?</strong>
@@ -764,10 +840,10 @@ function Sidebar({
             </div>
           </div>
           <div className="profile">
-            <div className="profile-avatar">GE</div>
+        
             <div>
-              <strong>GreenEFX Admin</strong>
-              <span>Management workspace</span>
+              <strong>{userName}</strong>
+              <span>GreenEFX · Management workspace</span>
             </div>
             <SettingsMenu />
           </div>
@@ -784,12 +860,12 @@ function Topbar({
   active: string;
   setOpen: (value: boolean) => void;
 }) {
+  const initial = useSessionName().charAt(0).toUpperCase();
+
   return (
     <header className="topbar">
       <div className="top-right">
-        <span className="demo-pill">
-          <span /> PROPOSAL PREVIEW
-        </span>
+        <div className="profile-avatar bolder">{initial}</div>
         <div className="top-divider" />
         <SignOut />
       </div>
@@ -818,6 +894,8 @@ function Dashboard({
   feesLoading: boolean;
   feesError: boolean;
 }) {
+  const userName = useSessionName();
+
   // "Active" = syllabus not yet completed. Change this rule if you define it differently.
   const activeStudents = students.filter(
     (s) => s.syllabusStatus !== "Completed",
@@ -827,6 +905,8 @@ function Dashboard({
 
   // Chart period: "3" / "6" / "12" = last N months, or a year such as "2026"
   const [range, setRange] = useState("6");
+  // Dashboard period (top-right dropdown): all / month / 3m / year
+  const [period, setPeriod] = useState("all");
   const enquiryDateKey = findDateKey(enquiries);
   const today = new Date();
 
@@ -886,8 +966,36 @@ function Dashboard({
       Math.max(...monthly.map((m) => Math.max(m.enquiries, m.admissions))) / 5,
     ) * 5,
   );
-  const enquiryTotal = enquiriesLoading ? "…" : String(enquiries.length);
-  const admissionsLatest = loading ? "…" : String(latest.admissions);
+  // Period filter for the cards and the student journey
+  const threeMonthsStart = new Date(curY, curM - 3, 1); // first day, 2 months back
+  const inPeriod = (p: DateParts | null) => {
+    if (period === "all") return true;
+    if (!p) return false;
+    if (period === "month") return p.y === curY && p.m === curM;
+    if (period === "year") return p.y === curY;
+    return new Date(p.y, p.m - 1, p.d) >= threeMonthsStart; // "3m"
+  };
+  const periodLabels: Record<string, string> = {
+    all: "All time",
+    month: `${latest.month} ${latest.year}`,
+    "3m": "Last 3 months",
+    year: `Year ${curY}`,
+  };
+  const enquiriesInPeriod = enquiryDateKey
+    ? enquiries.filter((r) => inPeriod(getDateParts(r[enquiryDateKey])))
+    : enquiries;
+  const admissionsInPeriod =
+    period === "all"
+      ? latest.admissions // keep the original "current month" figure for All time
+      : students.filter((s) => inPeriod(getDateParts(s.createdAt))).length;
+  const admissionsSub =
+    period === "all"
+      ? `Added in ${latest.month} ${latest.year}`
+      : `Added: ${periodLabels[period]}`;
+  const enquiryTotal = enquiriesLoading
+    ? "…"
+    : String(enquiriesInPeriod.length);
+  const admissionsLatest = loading ? "…" : String(admissionsInPeriod);
 
   // Where each card's arrow button goes
   const metricTargets: Record<string, string> = {
@@ -905,7 +1013,7 @@ function Dashboard({
       return {
         ...m,
         value: admissionsLatest,
-        sub: `Added in ${latest.month} ${latest.year}`,
+        sub: admissionsSub,
       };
     return m;
   });
@@ -936,7 +1044,10 @@ function Dashboard({
     {
       step: "Admission",
       count: admissionsLatest,
-      label: `Added in ${latest.month}`,
+      label:
+        period === "all"
+          ? `Added in ${latest.month}`
+          : `Added: ${periodLabels[period]}`,
       icon: UserRoundPlus,
     },
     {
@@ -972,15 +1083,31 @@ function Dashboard({
             <span /> MANAGEMENT OVERVIEW
           </div>
           <h1>
-            Good morning, GreenEFX <span className="heading-dot">.</span>
+            Welcome, {userName}<span className="heading-dot">.</span>
           </h1>
           <p>Here&apos;s a look at your student journey, all in one place.</p>
         </div>
-        <div className="heading-date">
+        <label className="heading-date">
           <CalendarDays size={16} />
-          <span>Proposal snapshot</span>
-          <ChevronDown size={15} />
-        </div>
+          <select
+            aria-label="Dashboard period"
+            value={period}
+            onChange={(e) => setPeriod(e.target.value)}
+            style={{
+              border: 0,
+              background: "transparent",
+              font: "inherit",
+              color: "inherit",
+              cursor: "pointer",
+              outline: "none",
+            }}
+          >
+            <option value="all">All time</option>
+            <option value="month">This month</option>
+            <option value="3m">Last 3 months</option>
+            <option value="year">This year</option>
+          </select>
+        </label>
       </div>
       <div className="notice">
         <div className="notice-icon">
@@ -1127,7 +1254,7 @@ function Dashboard({
               onClick={() => setActive("Students")}
               aria-label="View students"
             >
-              <ArrowUpRight size={17} />
+              <ArrowUpRight size={22} />
             </button>
           </div>
           <div className="course-total">
@@ -1201,7 +1328,7 @@ function Dashboard({
           </div>
           <div className="finance-row">
             <div className="finance-symbol collected">
-              <ArrowDownLeft size={17} />
+              <ArrowDownLeft size={22} />
             </div>
             <div>
               <span>Fees collected</span>
@@ -1211,7 +1338,7 @@ function Dashboard({
           </div>
           <div className="finance-row">
             <div className="finance-symbol outstanding">
-              <ArrowUpRight size={17} />
+              <ArrowUpRight size={22} />
             </div>
             <div>
               <span>Outstanding fees</span>
@@ -1230,17 +1357,116 @@ function Dashboard({
   );
 }
 
+// Student photo; falls back to a default avatar when there is no photo or it fails to load
+function StudentPhoto({ name, url }: { name: string; url?: string | null }) {
+  const [failed, setFailed] = useState(false);
+
+  if (url && !failed) {
+    return (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        className="stu-photo"
+        src={url}
+        alt={`${name} photo`}
+        onError={() => setFailed(true)}
+      />
+    );
+  }
+
+  return (
+    <div className="stu-photo stu-photo-empty" role="img" aria-label={`${name} (no photo)`}>
+      <svg viewBox="0 0 64 64" width="100%" height="100%" aria-hidden="true">
+        <rect width="64" height="64" fill="#eaf0e7" />
+        <circle cx="32" cy="24" r="11" fill="#75b796" />
+        <path d="M10 64c0-14 9.8-22 22-22s22 8 22 22z" fill="#75b796" />
+      </svg>
+    </div>
+  );
+}
+
+const normName = (v: unknown) =>
+  String(v ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+
+// Looks up a student's address from the admission records (new + previous) by name
+function buildAddressLookup(newAdmissions: Admission[], oldAdmissions: Row[]) {
+  const map = new Map<string, string>();
+
+  // Previous records: columns found by name
+  const keys = oldAdmissions.length ? Object.keys(oldAdmissions[0]) : [];
+  const nameKey =
+    keys.find((k) => /student.?name/i.test(k)) ??
+    keys.find((k) => /^name$/i.test(k)) ??
+    keys.find((k) => /name/i.test(k) && !/guardian|parent|father|mother|course/i.test(k)) ??
+    null;
+  const addressKey = keys.find((k) => /address/i.test(k)) ?? null;
+  if (nameKey && addressKey) {
+    oldAdmissions.forEach((r) => {
+      const a = String(r[addressKey] ?? "").trim();
+      if (a) map.set(normName(r[nameKey]), a);
+    });
+  }
+
+  // New admissions are applied last, so they win over older records
+  newAdmissions.forEach((a) => {
+    if (a.address?.trim()) map.set(normName(a.studentName), a.address.trim());
+  });
+
+  return (name: string) => map.get(normName(name)) ?? null;
+}
+
+// Looks up a student's phone number from the admission records (new + previous) by name
+function buildPhoneLookup(newAdmissions: Admission[], oldAdmissions: Row[]) {
+  const map = new Map<string, string>();
+
+  const keys = oldAdmissions.length ? Object.keys(oldAdmissions[0]) : [];
+  const nameKey =
+    keys.find((k) => /student.?name/i.test(k)) ??
+    keys.find((k) => /^name$/i.test(k)) ??
+    keys.find(
+      (k) =>
+        /name/i.test(k) && !/guardian|parent|father|mother|course/i.test(k),
+    ) ??
+    null;
+  const phoneKey =
+    keys.find(
+      (k) =>
+        /mobile|phone|contact/i.test(k) &&
+        !/guardian|parent|father|mother/i.test(k),
+    ) ?? null;
+
+  if (nameKey && phoneKey) {
+    oldAdmissions.forEach((r) => {
+      const p = String(r[phoneKey] ?? "").trim();
+      if (p) map.set(normName(r[nameKey]), p);
+    });
+  }
+
+  // New admissions are applied last, so they win over older records
+  newAdmissions.forEach((a) => {
+    if (a.mobile?.trim()) map.set(normName(a.studentName), a.mobile.trim());
+  });
+
+  return (name: string) => map.get(normName(name)) ?? null;
+}
+
 function StudentsView({
   students,
   loading,
   error,
+  newAdmissions,
+  oldAdmissions,
 }: {
   students: Student[];
   loading: boolean;
   error: string;
+  newAdmissions: Admission[];
+  oldAdmissions: Row[];
 }) {
+  const addressFor = buildAddressLookup(newAdmissions, oldAdmissions);
+  const phoneFor = buildPhoneLookup(newAdmissions, oldAdmissions);
   const [query, setQuery] = useState("");
   const [course, setCourse] = useState("All");
+  const [openId, setOpenId] = useState<number | null>(null); // NEW: expanded student
 
   const courseOptions = [
     "All",
@@ -1321,29 +1547,75 @@ function StudentsView({
                 </td>
               </tr>
             )}
-            {filtered.map((s) => (
-              <tr key={s.id}>
-                <td>{s.id}</td>
-                <td>
-                  <strong>{s.name}</strong>
-                </td>
-                <td>{s.course}</td>
-                <td>{s.batchTiming}</td>
-                <td>
-                  <span
-                    className={`status ${
-                      s.syllabusStatus === "Completed"
-                        ? "status-completed"
-                        : "status-active"
-                    }`}
-                  >
-                    {s.syllabusStatus ?? "—"}
-                  </span>
-                </td>
-                <td>{s.testsConducted ?? "—"}</td>
-                <td>{new Date(s.createdAt).toLocaleDateString("en-IN")}</td>
-              </tr>
-            ))}
+            {filtered.map((s) => {
+              const isOpen = openId === s.id;
+              const phone = s.mobile || s.phone || phoneFor(s.name);
+              const address = s.address || addressFor(s.name);
+              return (
+                <Fragment key={s.id}>
+                  <tr>
+                    <td>{s.id}</td>
+                    <td>
+                      <button
+                        type="button"
+                        className="stu-name-btn"
+                        aria-expanded={isOpen}
+                        onClick={() => setOpenId(isOpen ? null : s.id)}
+                      >
+                        <strong>{s.name}</strong>
+                        <ChevronDown
+                          size={14}
+                          style={{
+                            transform: isOpen ? "rotate(180deg)" : "none",
+                            transition: "transform .2s",
+                          }}
+                        />
+                      </button>
+                    </td>
+                    <td>{s.course}</td>
+                    <td>{s.batchTiming}</td>
+                    <td>
+                      <span
+                        className={`status ${
+                          s.syllabusStatus === "Completed"
+                            ? "status-completed"
+                            : "status-active"
+                        }`}
+                      >
+                        {s.syllabusStatus ?? "—"}
+                      </span>
+                    </td>
+                    <td>{s.testsConducted ?? "—"}</td>
+                    <td>{new Date(s.createdAt).toLocaleDateString("en-IN")}</td>
+                  </tr>
+
+                  {isOpen && (
+                    <tr>
+                      <td colSpan={7}>
+                        <div className="stu-details">
+                          <StudentPhoto name={s.name} url={s.photoUrl} />
+                          <div>
+                            <span className="stu-label">Address</span>
+                            <strong>{address || "No address saved"}</strong>
+                          </div>
+                          <div>
+                            <span className="stu-label">Phone number</span>
+                            <strong>
+                              {phone ? (
+                                <a href={`tel:${phone}`}>{phone}</a>
+                              ) : (
+                                "No phone number saved"
+                              )}
+                            </strong>
+                          </div>
+                          
+                        </div>
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -1868,7 +2140,11 @@ function AttendanceView({
   studentsError: string;
 }) {
   const [tab, setTab] = useState<"day" | "records" | "summary">("day");
-  const [date, setDate] = useState(todayStr());
+  // Start on today, or on the day before when today is a Sunday
+  const [date, setDate] = useState(() => {
+    const t = todayStr();
+    return isSunday(t) ? previousDay(t) : t;
+  });
   const [month, setMonth] = useState(todayStr().slice(0, 7));
   const [query, setQuery] = useState("");
   const [batch, setBatch] = useState("All");
@@ -1933,6 +2209,10 @@ function AttendanceView({
     });
 
   const saveDay = async () => {
+    if (isSunday(safeDate)) {
+      setMessage(SUNDAY_MESSAGE);
+      return;
+    }
     const rows = Object.entries(draft)
       .filter(([, v]) => v.status !== "")
       .map(([id, v]) => ({
@@ -1990,6 +2270,10 @@ function AttendanceView({
   };
 
   const saveEdit = async (id: number) => {
+    if (isSunday(edit.date)) {
+      setMessage(SUNDAY_MESSAGE);
+      return;
+    }
     setSaving(true);
     setMessage("");
     try {
@@ -2093,12 +2377,11 @@ function AttendanceView({
 
       <div className="table-toolbar">
         {tab === "day" ? (
-          <input
-            type="date"
-            aria-label="Attendance date"
+          <NoSundayDatePicker
+            ariaLabel="Attendance date"
             value={date}
-            onChange={(e) => {
-              setDate(e.target.value);
+            onChange={(v) => {
+              setDate(v);
               setDraft({});
               setMessage("");
             }}
@@ -2270,12 +2553,10 @@ function AttendanceView({
                   <tr key={r.id}>
                     <td>
                       {editing ? (
-                        <input
-                          type="date"
+                        <NoSundayDatePicker
+                          ariaLabel="Record date"
                           value={edit.date}
-                          onChange={(e) =>
-                            setEdit((x) => ({ ...x, date: e.target.value }))
-                          }
+                          onChange={(v) => setEdit((x) => ({ ...x, date: v }))}
                         />
                       ) : (
                         fmtDate(r.date)
@@ -4552,7 +4833,9 @@ function ScheduleView({
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok)
-          throw new Error(data?.error ?? "Could not update the timetable.");
+          throw new Error(
+            `${data?.error ?? "Could not update the timetable."} (HTTP ${res.status})`,
+          );
       }
       setMessage(`Updated ${changes.length} student(s) in ${sl.timing}.`);
       cancelEdit();
@@ -5262,7 +5545,7 @@ function ModuleView({
           ))}
         </div>
         <div className="module-note">
-          <CircleHelp size={17} />
+          <CircleHelp size={22} />
           <span>
             This is a preview. Records, actions, permissions, and integrations
             have not been configured.
@@ -5367,7 +5650,13 @@ export default function EduDashboard() {
               error={admissions.error}
             />
           ) : active === "Students" ? (
-            <StudentsView students={students} loading={loading} error={error} />
+            <StudentsView
+              students={students}
+              loading={loading}
+              error={error}
+              newAdmissions={newAdmissions.rows}
+              oldAdmissions={admissions.rows}
+            />
           ) : (
             <ModuleView active={active} setActive={setActive} />
           )}
