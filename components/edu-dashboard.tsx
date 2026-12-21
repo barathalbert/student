@@ -2237,6 +2237,21 @@ function CoursesView({
 type DayDraft = { status: AttendanceStatus | ""; note: string };
 
 // Attendance: mark a day, edit / delete records, and a monthly summary
+// ---- Week helpers (add these above the component, or in your utils file) ----
+const DAY_SHORT = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+const shiftDate = (d: string, n: number) => {
+  const [y, m, dd] = d.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, dd + n)).toISOString().slice(0, 10);
+};
+
+// Monday of the week that contains d (a Sunday belongs to the week before it)
+const mondayOf = (d: string) => {
+  const [y, m, dd] = d.split("-").map(Number);
+  const dow = new Date(Date.UTC(y, m - 1, dd)).getUTCDay(); // 0 = Sunday
+  return shiftDate(d, dow === 0 ? -6 : 1 - dow);
+};
+
 function AttendanceView({
   students,
   studentsLoading,
@@ -2246,13 +2261,16 @@ function AttendanceView({
   studentsLoading: boolean;
   studentsError: string;
 }) {
-  const [tab, setTab] = useState<"day" | "records" | "summary">("day");
+  const [tab, setTab] = useState<"day" | "weekly" | "records" | "summary">(
+    "day",
+  );
   // Start on today, or on the day before when today is a Sunday
   const [date, setDate] = useState(() => {
     const t = todayStr();
     return isSunday(t) ? previousDay(t) : t;
   });
   const [month, setMonth] = useState(todayStr().slice(0, 7));
+  const [weekDate, setWeekDate] = useState(todayStr()); // any date inside the week
   const [query, setQuery] = useState("");
   const [batch, setBatch] = useState("All");
   const [statusFilter, setStatusFilter] = useState("All");
@@ -2268,8 +2286,23 @@ function AttendanceView({
 
   const safeDate = date || todayStr();
   const safeMonth = month || todayStr().slice(0, 7);
+  const safeWeekDate = weekDate || todayStr();
   const viewMonth = tab === "day" ? safeDate.slice(0, 7) : safeMonth;
-  const att = useAttendance(viewMonth);
+
+  // Weekly view: Monday to Saturday of the chosen week
+  const weekStart = mondayOf(safeWeekDate);
+  const weekDays = Array.from({ length: 6 }, (_, i) => shiftDate(weekStart, i));
+  const weekLabel = `${fmtDate(weekDays[0])} – ${fmtDate(weekDays[5])}`;
+
+  // A week can span two months, so load both (same month twice when it doesn't)
+  const monthA = tab === "weekly" ? weekDays[0].slice(0, 7) : viewMonth;
+  const monthB = tab === "weekly" ? weekDays[5].slice(0, 7) : viewMonth;
+  const att = useAttendance(monthA);
+  const attB = useAttendance(monthB);
+  const reloadAll = () => {
+    att.reload();
+    attB.reload();
+  };
 
   const [vy, vm] = viewMonth.split("-").map(Number);
   const monthLabel = `${MONTH_NAMES[vm - 1]} ${vy}`;
@@ -2345,13 +2378,42 @@ function AttendanceView({
       if (!res.ok) throw new Error(data?.error ?? "Could not save attendance.");
       setDraft({});
       setMessage(`Saved ${rows.length} records for ${fmtDate(safeDate)}.`);
-      att.reload();
+      reloadAll();
     } catch (e) {
       setMessage((e as Error).message);
     } finally {
       setSaving(false);
     }
   };
+
+  // ----- Weekly view -----
+  const weekRecordMap = new Map<string, AttendanceRecord>();
+  [...att.records, ...attB.records].forEach((r) => {
+    if (weekDays.includes(r.date))
+      weekRecordMap.set(`${r.studentId}|${r.date}`, r);
+  });
+  const today = todayStr();
+  const elapsedDays = weekDays.filter((d) => d <= today).length;
+  const weekly = students
+    .filter(matchesStudent)
+    .map((s) => {
+      const cells = weekDays.map((d) => weekRecordMap.get(`${s.id}|${d}`));
+      const count = (st: AttendanceStatus) =>
+        cells.filter((c) => c?.status === st).length;
+      const present = count("Present");
+      const late = count("Late");
+      return {
+        s,
+        cells,
+        present,
+        late,
+        absent: count("Absent"),
+        leave: count("Leave"),
+        pct: elapsedDays ? ((present + late) / elapsedDays) * 100 : 0,
+      };
+    })
+    .sort((a, b) => a.s.name.localeCompare(b.s.name));
+  const weekRecordCount = weekRecordMap.size;
 
   // ----- Records: edit / update / delete -----
   const recordRows = att.records
@@ -2398,7 +2460,7 @@ function AttendanceView({
         throw new Error(data?.error ?? "Could not update the record.");
       setEditingId(null);
       setMessage("Record updated.");
-      att.reload();
+      reloadAll();
     } catch (e) {
       setMessage((e as Error).message);
     } finally {
@@ -2415,7 +2477,7 @@ function AttendanceView({
       if (!res.ok)
         throw new Error(data?.error ?? "Could not delete the record.");
       setMessage("Record deleted.");
-      att.reload();
+      reloadAll();
     } catch (e) {
       setMessage((e as Error).message);
     }
@@ -2442,8 +2504,10 @@ function AttendanceView({
     })
     .sort((a, b) => a.s.name.localeCompare(b.s.name));
 
-  const busy = studentsLoading || att.loading;
-  const loadError = studentsError || att.error;
+  const busy =
+    studentsLoading || att.loading || (tab === "weekly" && attB.loading);
+  const loadError =
+    studentsError || att.error || (tab === "weekly" ? attB.error : "");
 
   return (
     <div className="module-view">
@@ -2456,13 +2520,16 @@ function AttendanceView({
       <p className="module-intro">
         {busy
           ? "Loading…"
-          : `${students.length} students · ${att.records.length} records in ${monthLabel}.`}
+          : tab === "weekly"
+            ? `${students.length} students · ${weekRecordCount} records for ${weekLabel}.`
+            : `${students.length} students · ${att.records.length} records in ${monthLabel}.`}
       </p>
 
       <div className="att-tabs">
         {(
           [
             ["day", "Mark attendance"],
+            ["weekly", "Weekly"],
             ["records", "Records"],
             ["summary", "Monthly summary"],
           ] as const
@@ -2493,6 +2560,29 @@ function AttendanceView({
               setMessage("");
             }}
           />
+        ) : tab === "weekly" ? (
+          <>
+            <button
+              type="button"
+              className="course-btn ghost"
+              onClick={() => setWeekDate(shiftDate(weekStart, -7))}
+            >
+              ← Prev week
+            </button>
+            <input
+              type="date"
+              aria-label="Any date in the week"
+              value={weekDate}
+              onChange={(e) => setWeekDate(e.target.value)}
+            />
+            <button
+              type="button"
+              className="course-btn ghost"
+              onClick={() => setWeekDate(shiftDate(weekStart, 7))}
+            >
+              Next week →
+            </button>
+          </>
         ) : (
           <input
             type="month"
@@ -2621,6 +2711,75 @@ function AttendanceView({
                   </tr>
                 );
               })}
+            </tbody>
+          </table>
+        )}
+
+        {tab === "weekly" && (
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Student</th>
+                <th>Course</th>
+                <th>Batch timing</th>
+                {weekDays.map((d, i) => (
+                  <th key={d}>
+                    {DAY_SHORT[i]}
+                    <div style={{ fontSize: 11, fontWeight: 400, opacity: 0.7 }}>
+                      {fmtDate(d)}
+                    </div>
+                  </th>
+                ))}
+                <th>Present</th>
+                <th>Late</th>
+                <th>Absent</th>
+                <th>Leave</th>
+                <th>Attendance %</th>
+              </tr>
+            </thead>
+            <tbody>
+              {loadError && (
+                <tr>
+                  <td colSpan={12} className="empty">
+                    {loadError}
+                  </td>
+                </tr>
+              )}
+              {!loadError && !busy && weekly.length === 0 && (
+                <tr>
+                  <td colSpan={12} className="empty">
+                    No students found.
+                  </td>
+                </tr>
+              )}
+              {weekly.map((row) => (
+                <tr key={row.s.id}>
+                  <td>
+                    <strong>{row.s.name}</strong>
+                  </td>
+                  <td>{row.s.course}</td>
+                  <td>{row.s.batchTiming}</td>
+                  {row.cells.map((c, i) => (
+                    <td key={weekDays[i]}>
+                      {c ? (
+                        <span
+                          className={`att-pill att-${c.status}`}
+                          title={c.note ? `${c.status} – ${c.note}` : c.status}
+                        >
+                          {c.status}
+                        </span>
+                      ) : (
+                        <span style={{ opacity: 0.4 }}>—</span>
+                      )}
+                    </td>
+                  ))}
+                  <td>{row.present}</td>
+                  <td>{row.late}</td>
+                  <td>{row.absent}</td>
+                  <td>{row.leave}</td>
+                  <td>{row.pct.toFixed(1)}%</td>
+                </tr>
+              ))}
             </tbody>
           </table>
         )}
@@ -2802,6 +2961,14 @@ function AttendanceView({
           </table>
         )}
       </div>
+
+      {tab === "weekly" && (
+        <p className="att-message">
+          Attendance % = (Present + Late) ÷ {elapsedDays} working day(s) so far
+          in {weekLabel} (Monday to Saturday). Pick any date to jump to its
+          week.
+        </p>
+      )}
 
       {tab === "summary" && (
         <p className="att-message">
