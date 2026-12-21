@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { pool } from "@/lib/db";
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const FOLLOW_UP_STAFF = ["Dinesh", "Hema", "Logu"];
 const str = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
 const date = (v: unknown) => (typeof v === "string" && DATE_RE.test(v) ? v : null);
 const list = (v: unknown) =>
@@ -37,6 +38,7 @@ export async function GET() {
              referred_by                              AS "referredBy",
              additional_requirements                  AS "additionalRequirements",
              consent,
+             follow_up_by                             AS "followUpBy",
              created_at                               AS "createdAt"
       FROM student_enquiries
       ORDER BY enquiry_date DESC, id DESC
@@ -116,5 +118,33 @@ export async function POST(req: Request) {
       { error: `Could not save the enquiry: ${detail}` },
       { status: 500 }
     );
+  }
+}
+
+// Save the follow-up person for one enquiry
+export async function PATCH(req: Request) {
+  const b = await req.json().catch(() => null);
+  const id = Number(b?.id);
+  const followUpBy = b?.followUpBy;
+
+  if (!Number.isInteger(id) || id <= 0) {
+    return NextResponse.json({ error: "Invalid enquiry id." }, { status: 400 });
+  }
+  if (followUpBy !== null && !FOLLOW_UP_STAFF.includes(followUpBy)) {
+    return NextResponse.json({ error: "Invalid follow-up name." }, { status: 400 });
+  }
+
+  try {
+    const { rowCount } = await pool.query(
+      "UPDATE student_enquiries SET follow_up_by = $1 WHERE id = $2",
+      [followUpBy, id]
+    );
+    if (!rowCount) {
+      return NextResponse.json({ error: "Enquiry not found." }, { status: 404 });
+    }
+    return NextResponse.json({ id, followUpBy });
+  } catch (e) {
+    console.error(e);
+    return NextResponse.json({ error: "Could not update the follow-up." }, { status: 500 });
   }
 }

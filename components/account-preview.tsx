@@ -198,15 +198,7 @@ export default function AccountPreview({
                 : "Sign in to your student account."}
           </p>
 
-          <div className="account-alert">
-            <ShieldCheck size={18} />
-
-            <span>
-              {admin
-                ? "Administrator access is restricted to approved accounts."
-                : "Your account is protected with secure authentication."}
-            </span>
-          </div>
+          
 
           <form className="account-form" onSubmit={submit}>
 

@@ -1,12 +1,6 @@
 "use client";
 
-import {
-  Fragment,
-  useEffect,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import SignOut from "@/components/sign-out";
 import {
@@ -33,6 +27,7 @@ import {
   X,
   User,
 } from "lucide-react";
+import ThemeToggle from "@/components/theme-toggle";
 
 const navigation = [
   { label: "Dashboard", icon: LayoutDashboard },
@@ -43,7 +38,7 @@ const navigation = [
   { label: "Batches & Schedule", icon: CalendarDays },
   { label: "Attendance", icon: ClipboardCheck },
   { label: "Fees & Payments", icon: CreditCard },
-  { label: "Learning", icon: LibraryBig },
+  { label: "Faculty", icon: LibraryBig },
   { label: "Examinations", icon: GraduationCap },
   { label: "Certificates", icon: Award },
 ];
@@ -198,6 +193,7 @@ type Student = {
   systemNo?: number | null; // saved PC number (1-8) in the batch slot
   address?: string | null; // NEW: student's address (from /api/students)
   photoUrl?: string | null; // NEW: student's photo URL (from /api/students)
+  facultyId?: number | null; // NEW: assigned faculty (from /api/students)
   createdAt: string;
 };
 
@@ -381,7 +377,39 @@ function useAttendance(month: string) {
   return { records, loading, error, reload: () => setVersion((v) => v + 1) };
 }
 
+// NEW: Monday-Saturday of a week; offset 0 = this week, -1 = last week
+function weekRange(offset: number) {
+  const n = new Date();
+  const monday = new Date(
+    n.getFullYear(),
+    n.getMonth(),
+    n.getDate() - ((n.getDay() + 6) % 7) + offset * 7,
+  );
+  const saturday = new Date(
+    monday.getFullYear(),
+    monday.getMonth(),
+    monday.getDate() + 5,
+  );
+  return { start: toYMD(monday), end: toYMD(saturday) };
+}
+
+// NEW: attendance for one week (handles weeks that cross two months)
+function useWeekAttendance(start: string, end: string) {
+  const a = useAttendance(start.slice(0, 7));
+  const b = useAttendance(end.slice(0, 7));
+  const seen = new Map<number, AttendanceRecord>();
+  [...a.records, ...b.records].forEach((r) => {
+    if (r.date >= start && r.date <= end) seen.set(r.id, r);
+  });
+  return {
+    records: [...seen.values()],
+    loading: a.loading || b.loading,
+    error: a.error || b.error,
+  };
+}
+
 type Enquiry = {
+  followUpBy: string;
   id: number;
   enquiryNo: string;
   enquiryDate: string;
@@ -840,7 +868,6 @@ function Sidebar({
             </div>
           </div>
           <div className="profile">
-        
             <div>
               <strong>{userName}</strong>
               <span>GreenEFX · Management workspace</span>
@@ -865,6 +892,7 @@ function Topbar({
   return (
     <header className="topbar">
       <div className="top-right">
+        <ThemeToggle />
         <div className="profile-avatar bolder">{initial}</div>
         <div className="top-divider" />
         <SignOut />
@@ -1083,7 +1111,8 @@ function Dashboard({
             <span /> MANAGEMENT OVERVIEW
           </div>
           <h1>
-            Welcome, {userName}<span className="heading-dot">.</span>
+            Welcome, {userName}
+            <span className="heading-dot">.</span>
           </h1>
           <p>Here&apos;s a look at your student journey, all in one place.</p>
         </div>
@@ -1374,7 +1403,11 @@ function StudentPhoto({ name, url }: { name: string; url?: string | null }) {
   }
 
   return (
-    <div className="stu-photo stu-photo-empty" role="img" aria-label={`${name} (no photo)`}>
+    <div
+      className="stu-photo stu-photo-empty"
+      role="img"
+      aria-label={`${name} (no photo)`}
+    >
       <svg viewBox="0 0 64 64" width="100%" height="100%" aria-hidden="true">
         <rect width="64" height="64" fill="#eaf0e7" />
         <circle cx="32" cy="24" r="11" fill="#75b796" />
@@ -1385,7 +1418,10 @@ function StudentPhoto({ name, url }: { name: string; url?: string | null }) {
 }
 
 const normName = (v: unknown) =>
-  String(v ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+  String(v ?? "")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
 
 // Looks up a student's address from the admission records (new + previous) by name
 function buildAddressLookup(newAdmissions: Admission[], oldAdmissions: Row[]) {
@@ -1396,7 +1432,10 @@ function buildAddressLookup(newAdmissions: Admission[], oldAdmissions: Row[]) {
   const nameKey =
     keys.find((k) => /student.?name/i.test(k)) ??
     keys.find((k) => /^name$/i.test(k)) ??
-    keys.find((k) => /name/i.test(k) && !/guardian|parent|father|mother|course/i.test(k)) ??
+    keys.find(
+      (k) =>
+        /name/i.test(k) && !/guardian|parent|father|mother|course/i.test(k),
+    ) ??
     null;
   const addressKey = keys.find((k) => /address/i.test(k)) ?? null;
   if (nameKey && addressKey) {
@@ -1455,18 +1494,23 @@ function StudentsView({
   error,
   newAdmissions,
   oldAdmissions,
+  faculty,
+  onAssigned,
 }: {
   students: Student[];
   loading: boolean;
   error: string;
   newAdmissions: Admission[];
   oldAdmissions: Row[];
+  faculty: Faculty[]; // NEW: list of faculty to choose from
+  onAssigned: () => void; // NEW: reload students after assigning
 }) {
   const addressFor = buildAddressLookup(newAdmissions, oldAdmissions);
   const phoneFor = buildPhoneLookup(newAdmissions, oldAdmissions);
   const [query, setQuery] = useState("");
   const [course, setCourse] = useState("All");
   const [openId, setOpenId] = useState<number | null>(null); // NEW: expanded student
+  const [assignMsg, setAssignMsg] = useState(""); // NEW
 
   const courseOptions = [
     "All",
@@ -1487,6 +1531,23 @@ function StudentsView({
       dateFilter.matches(s)
     );
   });
+
+  // NEW: save the assigned faculty for one student
+  const assignFaculty = async (s: Student, value: string) => {
+    setAssignMsg("");
+    try {
+      const res = await fetch(`/api/students/${s.id}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ facultyId: value ? Number(value) : null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.error ?? "Could not assign faculty.");
+      onAssigned();
+    } catch (e) {
+      setAssignMsg((e as Error).message);
+    }
+  };
 
   return (
     <div className="module-view">
@@ -1519,6 +1580,8 @@ function StudentsView({
         {dateFilter.controls}
       </div>
 
+      {assignMsg && <p className="att-message">{assignMsg}</p>}
+
       <div className="card table-card">
         <table className="data-table">
           <thead>
@@ -1527,6 +1590,7 @@ function StudentsView({
               <th>Name</th>
               <th>Course</th>
               <th>Batch timing</th>
+              <th>Faculty</th>
               <th>Syllabus status</th>
               <th>Tests</th>
               <th>Added on</th>
@@ -1535,14 +1599,14 @@ function StudentsView({
           <tbody>
             {error && (
               <tr>
-                <td colSpan={7} className="empty">
+                <td colSpan={8} className="empty">
                   {error}
                 </td>
               </tr>
             )}
             {!error && !loading && filtered.length === 0 && (
               <tr>
-                <td colSpan={7} className="empty">
+                <td colSpan={8} className="empty">
                   No students found.
                 </td>
               </tr>
@@ -1575,6 +1639,20 @@ function StudentsView({
                     <td>{s.course}</td>
                     <td>{s.batchTiming}</td>
                     <td>
+                      <select
+                        aria-label={`Faculty for ${s.name}`}
+                        value={s.facultyId ?? ""}
+                        onChange={(e) => assignFaculty(s, e.target.value)}
+                      >
+                        <option value="">Not assigned</option>
+                        {faculty.map((f) => (
+                          <option key={f.id} value={f.id}>
+                            {f.name}
+                          </option>
+                        ))}
+                      </select>
+                    </td>
+                    <td>
                       <span
                         className={`status ${
                           s.syllabusStatus === "Completed"
@@ -1591,7 +1669,7 @@ function StudentsView({
 
                   {isOpen && (
                     <tr>
-                      <td colSpan={7}>
+                      <td colSpan={8}>
                         <div className="stu-details">
                           <StudentPhoto name={s.name} url={s.photoUrl} />
                           <div>
@@ -1608,7 +1686,6 @@ function StudentsView({
                               )}
                             </strong>
                           </div>
-                          
                         </div>
                       </td>
                     </tr>
@@ -2009,6 +2086,7 @@ function CoursesView({
   const [query, setQuery] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [editing, setEditing] = useState<Course | null>(null);
+  const [message, setMessage] = useState("");
 
   const q = query.toLowerCase();
   const filtered = courses.filter(
@@ -2020,6 +2098,24 @@ function CoursesView({
           p.topics.some((t) => t.toLowerCase().includes(q)),
       ),
   );
+
+  const removeCourse = async (c: Course) => {
+    if (
+      !window.confirm(`Delete the course "${c.name}"? This cannot be undone.`)
+    )
+      return;
+    try {
+      await deleteRecord(
+        `/api/courses/${c.id}`,
+        "Could not delete the course.",
+      );
+      if (editing?.id === c.id) setEditing(null);
+      setMessage(`Course "${c.name}" deleted.`);
+      onAdded(); // reloads the course list
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  };
 
   return (
     <div className="module-view">
@@ -2050,11 +2146,14 @@ function CoursesView({
           onClick={() => {
             setEditing(null);
             setShowForm((v) => !v);
+            setMessage("");
           }}
         >
           {showForm ? "Close" : "+ Add course"}
         </button>
       </div>
+
+      {message && <p className="att-message">{message}</p>}
 
       {(showForm || editing) && (
         <AddCourseForm
@@ -2108,25 +2207,33 @@ function CoursesView({
               ))}
             </div>
 
-            <button
-              type="button"
-              className="course-btn ghost"
-              style={{ alignSelf: "flex-start", marginTop: "auto" }}
-              onClick={() => {
-                setShowForm(false);
-                setEditing(c);
-                window.scrollTo({ top: 0, behavior: "smooth" });
-              }}
-            >
-              Edit
-            </button>
+            <div className="att-actions" style={{ marginTop: "auto" }}>
+              <button
+                type="button"
+                className="course-btn ghost"
+                onClick={() => {
+                  setShowForm(false);
+                  setEditing(c);
+                  setMessage("");
+                  window.scrollTo({ top: 0, behavior: "smooth" });
+                }}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                className="course-btn ghost att-danger"
+                onClick={() => removeCourse(c)}
+              >
+                Delete
+              </button>
+            </div>
           </article>
         ))}
       </div>
     </div>
   );
 }
-
 type DayDraft = { status: AttendanceStatus | ""; note: string };
 
 // Attendance: mark a day, edit / delete records, and a monthly summary
@@ -3433,6 +3540,8 @@ function enquiryDetails(e: Enquiry): [string, string][] {
 }
 
 // Enquiries: count, add (saved to the database) and list
+const FOLLOW_UP_STAFF = ["Dinesh", "Hema", "Logu"];
+
 function EnquiriesView({
   rows,
   loading,
@@ -3458,9 +3567,50 @@ function EnquiriesView({
         r.studentName.toLowerCase().includes(q) ||
         r.mobile.includes(q) ||
         r.enquiryNo.toLowerCase().includes(q) ||
-        r.courses.some((c) => c.toLowerCase().includes(q))) &&
+        r.courses.some((c) => c.toLowerCase().includes(q)) ||
+        (r.followUpBy ?? "").toLowerCase().includes(q)) &&
       dateFilter.matches(r),
   );
+
+  const removeEnquiry = async (r: Enquiry) => {
+    if (
+      !window.confirm(
+        `Delete enquiry ${r.enquiryNo} (${r.studentName})? This cannot be undone.`,
+      )
+    )
+      return;
+    try {
+      await deleteRecord(
+        `/api/enquiries/forms/${r.id}`,
+        "Could not delete the enquiry.",
+      );
+      if (openId === r.id) setOpenId(null);
+      if (editing?.id === r.id) setEditing(null);
+      setMessage(`Enquiry ${r.enquiryNo} deleted.`);
+      onAdded(); // reloads the list
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  };
+
+  const updateFollowUp = async (r: Enquiry, followUpBy: string) => {
+    try {
+      const res = await fetch("/api/enquiries/forms", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: r.id, followUpBy: followUpBy || null }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok)
+        throw new Error(
+          `${data?.error ?? "Could not update the follow-up."} (HTTP ${res.status})`,
+        );
+      setMessage(`Follow-up for ${r.enquiryNo} updated.`);
+      onAdded();
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  };
 
   const today = todayStr();
   const weekAgo = new Date(Date.now() - 6 * 864e5).toLocaleDateString("sv-SE");
@@ -3534,7 +3684,7 @@ function EnquiriesView({
         <div className="search-box">
           <Search size={16} />
           <input
-            placeholder="Search by name, mobile, number or course"
+            placeholder="Search by name, mobile, number, course or follow-up"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -3585,21 +3735,24 @@ function EnquiriesView({
               <th>Batch</th>
               <th>Heard about us</th>
               <th>Joining</th>
+              <th>Follow-up by</th>
               <th />
             </tr>
           </thead>
           <tbody>
             {error && (
               <tr>
-                <td colSpan={10} className="empty">
+                <td colSpan={11} className="empty">
                   {error}
                 </td>
               </tr>
             )}
             {!error && !loading && filtered.length === 0 && (
               <tr>
-                <td colSpan={10} className="empty">
-                  No enquiries yet. Use “+ Add enquiry” to record the first one.
+                <td colSpan={11} className="empty">
+                  {rows.length === 0
+                    ? "No enquiries yet. Use “+ Add enquiry” to record the first one."
+                    : "No enquiries match your search or date filter."}
                 </td>
               </tr>
             )}
@@ -3618,6 +3771,18 @@ function EnquiriesView({
                   <td>{r.sources.length ? r.sources.join(", ") : "—"}</td>
                   <td>
                     {r.expectedJoining ? fmtDate(r.expectedJoining) : "—"}
+                  </td>
+                  <td>
+                    <select
+                      aria-label={`Follow-up for ${r.studentName}`}
+                      value={r.followUpBy ?? ""}
+                      onChange={(e) => updateFollowUp(r, e.target.value)}
+                    >
+                      <option value="">Not assigned</option>
+                      {FOLLOW_UP_STAFF.map((name) => (
+                        <option key={name}>{name}</option>
+                      ))}
+                    </select>
                   </td>
                   <td>
                     <div className="att-actions">
@@ -3642,12 +3807,19 @@ function EnquiriesView({
                       >
                         Edit
                       </button>
+                      <button
+                        type="button"
+                        className="course-btn ghost enq-view-btn att-danger"
+                        onClick={() => removeEnquiry(r)}
+                      >
+                        Delete
+                      </button>
                     </div>
                   </td>
                 </tr>
                 {openId === r.id && (
                   <tr>
-                    <td colSpan={10}>
+                    <td colSpan={11}>
                       <div className="enq-details">
                         {enquiryDetails(r).map(([label, value]) => (
                           <div key={label}>
@@ -4199,7 +4371,11 @@ function OldAdmissionForm({
               {toLabel(k)}
               <input
                 type={
-                  kind === "number" ? "number" : kind === "date" ? "date" : "text"
+                  kind === "number"
+                    ? "number"
+                    : kind === "date"
+                      ? "date"
+                      : "text"
                 }
                 step={kind === "number" ? "0.01" : undefined}
                 min={kind === "number" ? "0" : undefined}
@@ -4690,10 +4866,21 @@ function seatSlot(list: Student[]) {
   return { seats, overflow };
 }
 
-type SlotDraft = Record<number, { systemNo: string; batchTiming: string }>;
+type SlotDraft = Record<number, {
+  facultyId: string | number | readonly string[] | undefined; systemNo: string; batchTiming: string 
+}>;
 
 // Timetable: which student sits at which system (PC) in each time slot.
 // View shows the slot's details, Edit changes PC / timing, Update saves.
+// NOTE: update your SlotDraft type (wherever it is defined) to:
+//
+// type SlotDraft = Record<
+//   string,
+//   { systemNo: string; batchTiming: string; facultyId: string }
+// >;
+//
+// Your PUT /api/students/:id must also accept `facultyId`.
+
 function ScheduleView({
   students,
   loading,
@@ -4715,6 +4902,15 @@ function ScheduleView({
   const [draft, setDraft] = useState<SlotDraft>({});
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+
+  const faculty = useFaculty();
+  const facultyName = (s: Student) =>
+    faculty.loading
+      ? "…"
+      : faculty.error
+        ? "Faculty unavailable"
+        : (faculty.rows.find((f) => f.id === s.facultyId)?.name ??
+          "No faculty");
 
   // Completed students are not scheduled
   const active = students.filter((s) => s.syllabusStatus !== "Completed");
@@ -4740,7 +4936,8 @@ function ScheduleView({
   const matches = (s: Student) =>
     !q ||
     s.name.toLowerCase().includes(q) ||
-    s.course.toLowerCase().includes(q);
+    s.course.toLowerCase().includes(q) ||
+    facultyName(s).toLowerCase().includes(q);
   const filtered = slots.filter(
     (sl) =>
       !q ||
@@ -4757,10 +4954,15 @@ function ScheduleView({
         next[s.id] = {
           systemNo: String(i + 1),
           batchTiming: s.batchTiming ?? "",
+          facultyId: s.facultyId ? String(s.facultyId) : "",
         };
     });
     sl.overflow.forEach((s) => {
-      next[s.id] = { systemNo: "", batchTiming: s.batchTiming ?? "" };
+      next[s.id] = {
+        systemNo: "",
+        batchTiming: s.batchTiming ?? "",
+        facultyId: s.facultyId ? String(s.facultyId) : "",
+      };
     });
     setDraft(next);
     setEditSlot(sl.timing);
@@ -4796,15 +4998,18 @@ function ScheduleView({
         const oldPc = String(
           sl.seats.findIndex((x) => x?.id === s.id) + 1 || "",
         );
+        const oldFaculty = s.facultyId ? String(s.facultyId) : "";
         const timing = d.batchTiming.trim();
         const changed =
           d.systemNo !== (oldPc === "0" ? "" : oldPc) ||
-          timing !== (s.batchTiming ?? "");
+          timing !== (s.batchTiming ?? "") ||
+          d.facultyId !== oldFaculty;
         return changed
           ? {
               id: s.id,
               systemNo: d.systemNo ? Number(d.systemNo) : null,
               batchTiming: timing,
+              facultyId: d.facultyId || null, // use Number(d.facultyId) if your ids are numbers
             }
           : null;
       })
@@ -4829,6 +5034,7 @@ function ScheduleView({
           body: JSON.stringify({
             systemNo: c.systemNo,
             batchTiming: c.batchTiming,
+            facultyId: c.facultyId,
           }),
         });
         const data = await res.json().catch(() => ({}));
@@ -4871,7 +5077,7 @@ function ScheduleView({
         <div className="search-box">
           <Search size={16} />
           <input
-            placeholder="Search by student, course or timing"
+            placeholder="Search by student, course, faculty or timing"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
@@ -4939,6 +5145,9 @@ function ScheduleView({
                             <strong>{s.name}</strong>
                             <div style={{ fontSize: 12, opacity: 0.7 }}>
                               {s.course}
+                            </div>
+                            <div style={{ fontSize: 12, fontWeight: 600 }}>
+                              {facultyName(s)}
                             </div>
                           </>
                         ) : (
@@ -5010,7 +5219,10 @@ function ScheduleView({
                       <td colSpan={colCount}>
                         <strong>Over capacity – needs another slot:</strong>{" "}
                         {sl.overflow
-                          .map((s) => `${s.name} (${s.course})`)
+                          .map(
+                            (s) =>
+                              `${s.name} (${s.course}, ${facultyName(s)})`,
+                          )
                           .join(", ")}
                       </td>
                     </tr>
@@ -5024,6 +5236,7 @@ function ScheduleView({
                             <tr>
                               <th>Student</th>
                               <th>Course</th>
+                              <th>Faculty</th>
                               <th>System</th>
                               <th>Syllabus status</th>
                               <th>Tests</th>
@@ -5041,6 +5254,7 @@ function ScheduleView({
                                     <strong>{s.name}</strong>
                                   </td>
                                   <td>{s.course}</td>
+                                  <td>{facultyName(s)}</td>
                                   <td>
                                     {pc >= 0 ? `PC ${pc + 1}` : "No system"}
                                   </td>
@@ -5068,6 +5282,7 @@ function ScheduleView({
                             <tr>
                               <th>Student</th>
                               <th>Course</th>
+                              <th>Faculty</th>
                               <th>System</th>
                               <th>Batch timing</th>
                             </tr>
@@ -5082,6 +5297,31 @@ function ScheduleView({
                                     <strong>{s.name}</strong>
                                   </td>
                                   <td>{s.course}</td>
+                                  <td>
+                                    <select
+                                      aria-label={`Faculty for ${s.name}`}
+                                      value={d.facultyId}
+                                      disabled={
+                                        faculty.loading || !!faculty.error
+                                      }
+                                      onChange={(e) =>
+                                        setDraft((x) => ({
+                                          ...x,
+                                          [s.id]: {
+                                            ...x[s.id],
+                                            facultyId: e.target.value,
+                                          },
+                                        }))
+                                      }
+                                    >
+                                      <option value="">No faculty</option>
+                                      {faculty.rows.map((f) => (
+                                        <option key={f.id} value={String(f.id)}>
+                                          {f.name}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
                                   <td>
                                     <select
                                       aria-label={`System for ${s.name}`}
@@ -5138,13 +5378,12 @@ function ScheduleView({
         </table>
       </div>
       <p className="att-message">
-        Click Edit to change a student&apos;s PC or move them to another time
-        slot, then Update to save. Completed students are not scheduled.
+        Click Edit to change a student&apos;s faculty, PC or time slot, then
+        Update to save. Completed students are not scheduled.
       </p>
     </div>
   );
 }
-
 // The batch list, worked out from the student records
 function BatchListView({
   students,
@@ -5525,7 +5764,10 @@ function ModuleView({
         {active}
         <span className="heading-dot">.</span>
       </h1>
-      <p className="module-intro">{detail.description}</p>
+      <p className="module-intro">
+        {" "}
+        {detail?.description ?? "Manage your Edu360 records."}
+      </p>
       <div className="module-panel">
         <div className="module-panel-icon">
           <ItemIcon size={24} />
@@ -5537,12 +5779,16 @@ function ModuleView({
           describe the proposed scope and are not connected to live data.
         </p>
         <div className="feature-list">
-          {detail.features.map((feature) => (
-            <div key={feature}>
-              <span>✓</span>
-              {feature}
-            </div>
-          ))}
+          {detail?.features?.length ? (
+            detail.features.map((feature) => (
+              <div key={feature}>
+                <span>✓</span>
+                {feature}
+              </div>
+            ))
+          ) : (
+            <div>No features available yet.</div>
+          )}
         </div>
         <div className="module-note">
           <CircleHelp size={22} />
@@ -5555,7 +5801,503 @@ function ModuleView({
     </div>
   );
 }
+// ============================================================
+// FACULTY: add form + all faculty with photos, on one page
+// ============================================================
 
+type Faculty = {
+  id: number;
+  name: string;
+  designation: string | null;
+  subject: string | null;
+  mobile: string | null;
+  email: string | null;
+  experience: string | null;
+  joiningDate: string | null;
+  photoUrl: string | null;
+  createdAt: string;
+};
+
+function useFaculty() {
+  const [rows, setRows] = useState<Faculty[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [version, setVersion] = useState(0);
+
+  useEffect(() => {
+    fetch("/api/faculty")
+      .then((r) => {
+        if (!r.ok) throw new Error();
+        return r.json();
+      })
+      .then((data) => {
+        setRows(data);
+        setError("");
+      })
+      .catch(() => setError("Could not load faculty."))
+      .finally(() => setLoading(false));
+  }, [version]);
+
+  return { rows, loading, error, reload: () => setVersion((v) => v + 1) };
+}
+
+// Shrinks a photo to max 320px and returns a small JPEG data URL
+function photoToDataUrl(file: File, max = 320): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new window.Image(); // window.Image, because "Image" is next/image here
+    img.onload = () => {
+      const scale = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement("canvas");
+      c.width = Math.round(img.width * scale);
+      c.height = Math.round(img.height * scale);
+      c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL("image/jpeg", 0.8));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("Could not read the image."));
+    };
+    img.src = url;
+  });
+}
+
+const emptyFaculty = {
+  name: "",
+  designation: "",
+  subject: "",
+  mobile: "",
+  email: "",
+  experience: "",
+  joiningDate: "",
+  photoUrl: "",
+};
+
+function FacultyView({
+  rows,
+  loading,
+  error,
+  onChanged,
+  students,
+}: {
+  rows: Faculty[];
+  loading: boolean;
+  error: string;
+  onChanged: () => void;
+  students: Student[]; // NEW: used to count each faculty's classes
+}) {
+  const [f, setF] = useState(emptyFaculty);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [query, setQuery] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState("");
+  const [message, setMessage] = useState("");
+
+  // NEW: week selector + attendance for that week
+  const [weekOffset, setWeekOffset] = useState(0);
+  const week = weekRange(weekOffset);
+  const weekAtt = useWeekAttendance(week.start, week.end);
+
+  // NEW: per faculty -> assigned students, and days with a class this week
+  // (a "class" = a day on which at least one assigned student was Present/Late)
+  const weekStats = (facultyId: number) => {
+    const ids = new Set(
+      students.filter((s) => s.facultyId === facultyId).map((s) => s.id),
+    );
+    const days = new Set(
+      weekAtt.records
+        .filter(
+          (r) =>
+            ids.has(r.studentId) &&
+            (r.status === "Present" || r.status === "Late"),
+        )
+        .map((r) => r.date),
+    );
+    return { students: ids.size, classes: days.size };
+  };
+
+  const set = (patch: Partial<typeof emptyFaculty>) =>
+    setF((x) => ({ ...x, ...patch }));
+  const text = (v: string) => v.trim() || null;
+
+  const resetForm = () => {
+    setF(emptyFaculty);
+    setEditingId(null);
+    setFormError("");
+  };
+
+  const onPhoto = async (file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith("image/"))
+      return setFormError("Please choose an image file.");
+    try {
+      set({ photoUrl: await photoToDataUrl(file) });
+      setFormError("");
+    } catch (e) {
+      setFormError((e as Error).message);
+    }
+  };
+
+  const save = async () => {
+    if (!f.name.trim()) return setFormError("Enter the faculty name.");
+    if (f.mobile && !/^\d{10}$/.test(f.mobile))
+      return setFormError("Mobile number must be exactly 10 digits.");
+
+    setSaving(true);
+    setFormError("");
+    try {
+      const res = await fetch(
+        editingId ? `/api/faculty/${editingId}` : "/api/faculty",
+        {
+          method: editingId ? "PUT" : "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: f.name.trim(),
+            designation: text(f.designation),
+            subject: text(f.subject),
+            mobile: text(f.mobile),
+            email: text(f.email),
+            experience: text(f.experience),
+            joiningDate: text(f.joiningDate),
+            photoUrl: f.photoUrl || null,
+          }),
+        },
+      );
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok)
+        throw new Error(
+          `${data?.error ?? "Could not save the faculty."} (HTTP ${res.status})`,
+        );
+      setMessage(editingId ? "Faculty updated." : "Faculty added.");
+      resetForm();
+      onChanged();
+    } catch (e) {
+      setFormError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const startEdit = (x: Faculty) => {
+    setEditingId(x.id);
+    setF({
+      name: x.name,
+      designation: x.designation ?? "",
+      subject: x.subject ?? "",
+      mobile: x.mobile ?? "",
+      email: x.email ?? "",
+      experience: x.experience ?? "",
+      joiningDate: x.joiningDate ? toDateInput(x.joiningDate) : "",
+      photoUrl: x.photoUrl ?? "",
+    });
+    setFormError("");
+    setMessage("");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const remove = async (x: Faculty) => {
+    if (!window.confirm(`Delete ${x.name}? This cannot be undone.`)) return;
+    try {
+      await deleteRecord(
+        `/api/faculty/${x.id}`,
+        "Could not delete the faculty.",
+      );
+      if (editingId === x.id) resetForm();
+      setMessage(`${x.name} deleted.`);
+      onChanged();
+    } catch (e) {
+      setMessage((e as Error).message);
+    }
+  };
+
+  const q = query.toLowerCase();
+  const filtered = rows.filter(
+    (x) =>
+      !q ||
+      x.name.toLowerCase().includes(q) ||
+      (x.subject ?? "").toLowerCase().includes(q) ||
+      (x.designation ?? "").toLowerCase().includes(q) ||
+      (x.mobile ?? "").includes(q),
+  );
+
+  return (
+    <div className="module-view">
+      <div className="eyebrow">
+        <span /> FACULTY RECORDS
+      </div>
+      <h1>
+        Faculty<span className="heading-dot">.</span>
+      </h1>
+      <p className="module-intro">
+        {loading
+          ? "Loading…"
+          : `${filtered.length} of ${rows.length} faculty shown.`}
+      </p>
+
+      {/* ---------- Add / edit form (always visible) ---------- */}
+      <div className="card course-form">
+        <h2>{editingId ? `Edit ${f.name || "faculty"}` : "Add new faculty"}</h2>
+
+        <div className="fac-photo-row">
+          <div className="fac-photo-wrap">
+            <StudentPhoto name={f.name || "Faculty"} url={f.photoUrl} />
+          </div>
+          <div className="att-actions">
+            <label className="course-btn ghost" style={{ cursor: "pointer" }}>
+              {f.photoUrl ? "Change photo" : "Upload photo"}
+              <input
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(e) => {
+                  onPhoto(e.target.files?.[0]);
+                  e.target.value = "";
+                }}
+              />
+            </label>
+            {f.photoUrl && (
+              <button
+                type="button"
+                className="course-btn ghost"
+                onClick={() => set({ photoUrl: "" })}
+              >
+                Remove
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="course-form-grid">
+          <label>
+            Faculty name *
+            <input
+              value={f.name}
+              onChange={(e) => set({ name: e.target.value })}
+            />
+          </label>
+          <label>
+            Designation
+            <input
+              value={f.designation}
+              onChange={(e) => set({ designation: e.target.value })}
+              placeholder="Senior Trainer"
+            />
+          </label>
+          <label>
+            Subject / Course handled
+            <input
+              value={f.subject}
+              onChange={(e) => set({ subject: e.target.value })}
+              placeholder="3D Animation"
+            />
+          </label>
+          <label>
+            Mobile number
+            <input
+              type="tel"
+              inputMode="numeric"
+              maxLength={10}
+              placeholder="10-digit number"
+              value={f.mobile}
+              onChange={(e) =>
+                set({ mobile: e.target.value.replace(/\D/g, "").slice(0, 10) })
+              }
+            />
+          </label>
+          <label>
+            Email ID
+            <input
+              type="email"
+              value={f.email}
+              onChange={(e) => set({ email: e.target.value })}
+            />
+          </label>
+          <label>
+            Experience
+            <input
+              value={f.experience}
+              onChange={(e) => set({ experience: e.target.value })}
+              placeholder="5 years"
+            />
+          </label>
+          <label>
+            Joining date
+            <input
+              type="date"
+              value={f.joiningDate}
+              onChange={(e) => set({ joiningDate: e.target.value })}
+            />
+          </label>
+        </div>
+
+        {formError && <p className="course-form-error">{formError}</p>}
+        <div className="course-form-actions">
+          <button
+            type="button"
+            className="course-btn"
+            onClick={save}
+            disabled={saving}
+          >
+            {saving ? "Saving…" : editingId ? "Update faculty" : "Save faculty"}
+          </button>
+          {(editingId || f.name || f.photoUrl) && (
+            <button
+              type="button"
+              className="course-btn ghost"
+              onClick={resetForm}
+              disabled={saving}
+            >
+              {editingId ? "Cancel edit" : "Clear"}
+            </button>
+          )}
+        </div>
+      </div>
+
+      {message && <p className="att-message">{message}</p>}
+
+      {/* ---------- Search + week selector ---------- */}
+      <div className="table-toolbar">
+        <div className="search-box">
+          <Search size={16} />
+          <input
+            placeholder="Search by name, subject or mobile"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+        <button
+          type="button"
+          className="course-btn ghost"
+          onClick={() => setWeekOffset((w) => w - 1)}
+        >
+          ← Previous
+        </button>
+        <strong>
+          {fmtDate(week.start)} – {fmtDate(week.end)}
+          {weekOffset === 0 ? " (this week)" : ""}
+        </strong>
+        <button
+          type="button"
+          className="course-btn ghost"
+          disabled={weekOffset >= 0}
+          onClick={() => setWeekOffset((w) => w + 1)}
+        >
+          Next →
+        </button>
+      </div>
+      {weekAtt.error && <p className="att-message">{weekAtt.error}</p>}
+
+      {error && <div className="card course-empty">{error}</div>}
+      {!error && !loading && filtered.length === 0 && (
+        <div className="card course-empty">No faculty found.</div>
+      )}
+
+      {/* ---------- All faculty ---------- */}
+      <div className="table-responsive faculty-table-wrap">
+        <table className="table faculty-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>Faculty</th>
+              <th>Designation</th>
+              <th>Subject</th>
+              <th>Experience</th>
+              <th>Students</th>
+              <th>Classes this week</th>
+              <th>Mobile</th>
+              <th>Email</th>
+              <th>Joined Date</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+
+          <tbody>
+            {filtered.length > 0 ? (
+              filtered.map((x, index) => {
+                const st = weekStats(x.id);
+                return (
+                  <tr key={x.id}>
+                    <td>{index + 1}</td>
+
+                    <td>
+                      <div className="faculty-info">
+                        <div className="faculty-avatar">
+                          <StudentPhoto name={x.name} url={x.photoUrl} />
+                        </div>
+                        <strong>{x.name}</strong>
+                      </div>
+                    </td>
+
+                    <td>{x.designation || "-"}</td>
+
+                    <td>{x.subject || "-"}</td>
+
+                    <td>{x.experience || "-"}</td>
+
+                    <td>{st.students}</td>
+
+                    <td>
+                      <strong>{weekAtt.loading ? "…" : st.classes}</strong>
+                    </td>
+
+                    <td>
+                      {x.mobile ? (
+                        <a href={`tel:${x.mobile}`}>{x.mobile}</a>
+                      ) : (
+                        "-"
+                      )}
+                    </td>
+
+                    <td>
+                      {x.email ? (
+                        <a href={`mailto:${x.email}`}>{x.email}</a>
+                      ) : (
+                        "-"
+                      )}
+                    </td>
+
+                    <td>
+                      {x.joiningDate
+                        ? fmtDate(toDateInput(x.joiningDate))
+                        : "-"}
+                    </td>
+
+                    <td>
+                      <div className="faculty-actions">
+                        <button
+                          type="button"
+                          className="course-btn ghost"
+                          onClick={() => startEdit(x)}
+                        >
+                          Edit
+                        </button>
+
+                        <button
+                          type="button"
+                          className="course-btn ghost att-danger"
+                          onClick={() => remove(x)}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })
+            ) : (
+              <tr>
+                <td colSpan={11} className="faculty-empty">
+                  No faculty records found.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
 export default function EduDashboard() {
   const [active, setActive] = useState("Dashboard");
   const [open, setOpen] = useState(false);
@@ -5564,7 +6306,7 @@ export default function EduDashboard() {
   const courseData = useCourses();
   const enquiryData = useStudentEnquiries();
   const newAdmissions = useAdmissions();
-
+  const facultyData = useFaculty();
   // Back/Forward can restore this page from the browser's cache without asking
   // the server again. Reload in that case so the login check runs.
   useEffect(() => {
@@ -5656,6 +6398,16 @@ export default function EduDashboard() {
               error={error}
               newAdmissions={newAdmissions.rows}
               oldAdmissions={admissions.rows}
+              faculty={facultyData.rows}
+              onAssigned={reloadStudents}
+            />
+          ) : active === "Faculty" ? (
+            <FacultyView
+              rows={facultyData.rows}
+              loading={facultyData.loading}
+              error={facultyData.error}
+              onChanged={facultyData.reload}
+              students={students}
             />
           ) : (
             <ModuleView active={active} setActive={setActive} />
@@ -5664,4 +6416,9 @@ export default function EduDashboard() {
       </div>
     </div>
   );
+}
+async function deleteRecord(url: string, failMessage: string) {
+  const res = await fetch(url, { method: "DELETE" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data?.error ?? failMessage);
 }

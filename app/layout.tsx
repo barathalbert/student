@@ -5,7 +5,6 @@ import './globals.css'
 export const metadata: Metadata = {
   title: 'GreenEFX | Student Management',
   description: 'A connected student lifecycle management platform for GreenEFX IT Training.',
-  generator: 'v0.app',
   icons: {
     icon: [
       {
@@ -21,7 +20,6 @@ export const metadata: Metadata = {
         type: 'image/svg+xml',
       },
     ],
-    apple: '/apple-icon.png',
   },
 }
 
