@@ -3606,8 +3606,8 @@ input[type="checkbox"] {
 }
 
 .faculty-avatar {
-  width: 38px;
-  height: 38px;
+  /* width: 38px;
+  height: 38px; */
   flex-shrink: 0;
   overflow: hidden;
   border-radius: 50%;

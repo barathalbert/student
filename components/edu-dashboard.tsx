@@ -181,6 +181,7 @@ const metrics = [
 ];
 
 const coursePalette = ["#22865d", "#75b796", "#aacfb9", "#d6e8d8", "#eaf0e7"];
+const SYLLABUS_OPTIONS = ["Not Started", "In Progress", "Completed"];
 
 type Student = {
   mobile: string;
@@ -935,7 +936,7 @@ function Dashboard({
   // Chart period: "3" / "6" / "12" = last N months, or a year such as "2026"
   const [range, setRange] = useState("6");
   // Dashboard period (top-right dropdown): all / month / 3m / year
-  const [period, setPeriod] = useState("all");
+  const [period, setPeriod] = useState("month");
   const enquiryDateKey = findDateKey(enquiries);
   const today = new Date();
 
@@ -1548,6 +1549,21 @@ function StudentPopup({
   onRemove: () => void;
   onClose: () => void;
 }) {
+  // Load enquiry forms and keep the ones for this student
+  const { rows: allEnquiries, loading: enquiriesLoading } =
+    useStudentEnquiries();
+
+  const digits = (v: unknown) =>
+    String(v ?? "").replace(/\D/g, "").slice(-10);
+  const clean = (v: string) => v.toLowerCase().replace(/[^a-z]/g, "");
+
+  const byPhone = phone
+    ? allEnquiries.filter((e) => digits(e.mobile) === digits(phone))
+    : [];
+  const enquiries = byPhone.length
+    ? byPhone
+    : allEnquiries.filter((e) => clean(e.studentName) === clean(student.name));
+
   // Close on Escape
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -1607,7 +1623,7 @@ function StudentPopup({
           color: "inherit",
           borderRadius: 12,
           padding: 20,
-          width: "min(520px, 100%)",
+          width: "min(1100px, 100%)",
           maxHeight: "90vh",
           overflowY: "auto",
           display: "grid",
@@ -1615,20 +1631,20 @@ function StudentPopup({
           justifyItems: "center",
         }}
       >
-        <h3 style={{ margin: 0 }}>{student.name}</h3>
+        <h3 style={{ margin: 0 }}> <strong>{student.name}</strong></h3>
 
         {student.photoUrl ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img
-    src={student.photoUrl}
-    alt={student.name}
-    style={{
-      width: 100,
-      height: 100,
-      objectFit: "cover",
-      borderRadius: "50%",
-    }}
-  />
+            src={student.photoUrl}
+            alt={student.name}
+            style={{
+              width: 100,
+              height: 100,
+              objectFit: "cover",
+              borderRadius: "50%",
+            }}
+          />
         ) : (
           <StudentPhoto name={student.name} url={null} />
         )}
@@ -1668,17 +1684,47 @@ function StudentPopup({
         </div>
         {message && <p className="att-message">{message}</p>}
 
-        <div style={{ width: "100%", overflowX: "auto" }}>
-          <table className="data-table">
-            <tbody>
-              {rows.map(([label, value]) => (
-                <DetailRow key={label} label={label}>
-                  {value}
-                </DetailRow>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        {enquiriesLoading ? (
+          <p>Loading details…</p>
+        ) : enquiries.length > 0 ? (
+          <div style={{ width: "100%" }}>
+            <h1><strong>Enquiry details</strong></h1>
+            {enquiries.map((e) => (
+              <div
+                className="enq-details"
+                key={e.id}
+                style={{ marginBottom: 14 }}
+              >
+                {[
+                  ["Enquiry no.", e.enquiryNo],
+                  ["Enquiry date", fmtDate(e.enquiryDate)],
+                  ["Student name", e.studentName],
+                  ["Mobile", e.mobile],
+                  ["Follow-up by", e.followUpBy || "Not assigned"],
+                  ...enquiryDetails(e),
+                  ["Consent", e.consent ? "Yes" : "No"],
+                ].map(([label, value]) => (
+                  <div key={label}>
+                    <span>{label}</span>
+                    <strong>{value}</strong>
+                  </div>
+                ))}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div style={{ width: "100%", overflowX: "auto" }}>
+            <table className="data-table">
+              <tbody>
+                {rows.map(([label, value]) => (
+                  <DetailRow key={label} label={label}>
+                    {value}
+                  </DetailRow>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
 
         <button type="button" className="course-btn" onClick={onClose}>
           Close
@@ -1688,21 +1734,13 @@ function StudentPopup({
     document.body,
   );
 }
-const SYLLABUS_OPTIONS = [
-  "Completed",
-  "HTML",
-  "Word",
-  "PPT",
-  "Dictionary",
-  "Functions",
-];
-
 function StudentsView({
   students,
   loading,
   error,
   newAdmissions,
   oldAdmissions,
+  enquiries,
   faculty,
   onAssigned,
 }: {
@@ -1711,6 +1749,7 @@ function StudentsView({
   error: string;
   newAdmissions: Admission[];
   oldAdmissions: Row[];
+  enquiries: Enquiry[];
   faculty: Faculty[]; // list of faculty to choose from
   onAssigned: () => void; // reload students after assigning / uploading
 }) {
@@ -1819,7 +1858,7 @@ function StudentsView({
       if (!res.ok)
         throw new Error(data?.error ?? "Could not upload the photo.");
       setPhotoMsg("Photo updated.");
-      onAssigned();
+      onAssigned(); // reload students so the new photoUrl shows
     } catch (e) {
       setPhotoMsg((e as Error).message);
     } finally {
@@ -1909,7 +1948,41 @@ function StudentsView({
                       className="stu-name-btn"
                       aria-haspopup="dialog"
                       onClick={() => openPopup(s.id)}
+                      style={{ display: "flex", alignItems: "center", gap: 10 }}
                     >
+                      {s.photoUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={s.photoUrl}
+                          alt=""
+                          width={30}
+                          height={30}
+                          style={{
+                            borderRadius: "50%",
+                            objectFit: "contain",
+                            flexShrink: 0,
+                          }}
+                        />
+                      ) : (
+                        // no photo: show the first letter of the name
+                        <span
+                          aria-hidden="true"
+                          style={{
+                            width: 36,
+                            height: 36,
+                            borderRadius: "50%",
+                            background: "#e5e7eb",
+                            color: "#374151",
+                            display: "flex",
+                            alignItems: "center",
+                            justifyContent: "center",
+                            fontWeight: 600,
+                            flexShrink: 0,
+                          }}
+                        >
+                          {s.name.charAt(0).toUpperCase()}
+                        </span>
+                      )}
                       <strong>{s.name}</strong>
                     </button>
                   </td>
@@ -1960,29 +2033,32 @@ function StudentsView({
         </table>
       </div>
 
-      {popupStudent && (
-        <StudentPopup
-          student={popupStudent}
-          address={
-            popupStudent.address || addressFor(popupStudent.name) || undefined
-          }
-          phone={
-            popupStudent.mobile ||
-            popupStudent.phone ||
-            phoneFor(popupStudent.name) ||
-            undefined
-          }
-          uploading={uploadingId === popupStudent.id}
-          message={photoMsg}
-          onUpload={(file) => uploadPhoto(popupStudent, file)}
-          onClose={() => setPopupId(null)}
-          facultyName={
-            faculty.find((f) => f.id === popupStudent.facultyId)?.name ??
-            "Not assigned"
-          }
-          onRemove={() => setPhotoMsg("Remove is not set up yet.")}
-        />
-      )}
+     {popupStudent && (
+  <StudentPopup
+    student={popupStudent}
+    enquiries={(enquiries ?? []).filter(
+      (e) => normName(e.studentName) === normName(popupStudent.name),
+    )}
+    address={
+      popupStudent.address || addressFor(popupStudent.name) || undefined
+    }
+    phone={
+      popupStudent.mobile ||
+      popupStudent.phone ||
+      phoneFor(popupStudent.name) ||
+      undefined
+    }
+    uploading={uploadingId === popupStudent.id}
+    message={photoMsg}
+    onUpload={(file) => uploadPhoto(popupStudent, file)}
+    onClose={() => setPopupId(null)}
+    facultyName={
+      faculty.find((f) => f.id === popupStudent.facultyId)?.name ??
+      "Not assigned"
+    }
+    onRemove={() => setPhotoMsg("Remove is not set up yet.")}
+  />
+)}
     </div>
   );
 }
