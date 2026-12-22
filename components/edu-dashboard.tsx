@@ -3,6 +3,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import SignOut from "@/components/sign-out";
+import { createPortal } from "react-dom";
 import {
   Activity,
   ArrowDownLeft,
@@ -1488,6 +1489,205 @@ function buildPhoneLookup(newAdmissions: Admission[], oldAdmissions: Row[]) {
   return (name: string) => map.get(normName(name)) ?? null;
 }
 
+// Add these imports at the top of your file:
+// import { createPortal } from "react-dom";
+// import { useEffect } from "react";   // merge with your existing react import
+
+// Fields shown explicitly below. Any other simple field on the student
+// (text, number, boolean) is listed automatically under them.
+const SHOWN_FIELDS = new Set([
+  "id",
+  "name",
+  "course",
+  "batchTiming",
+  "facultyId",
+  "syllabusStatus",
+  "testsConducted",
+  "createdAt",
+  "mobile",
+  "phone",
+  "address",
+  "photoUrl",
+]);
+
+const fieldLabel = (key: string) =>
+  key.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
+
+function DetailRow({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <tr>
+      <th style={{ width: "40%", textAlign: "left" }}>{label}</th>
+      <td>{children}</td>
+    </tr>
+  );
+}
+function StudentPopup({
+  student,
+  facultyName,
+  address,
+  phone,
+  uploading,
+  message,
+  onUpload,
+  onRemove,
+  onClose,
+}: {
+  student: Student;
+  facultyName: string;
+  address?: string;
+  phone?: string;
+  uploading: boolean;
+  message: string;
+  onUpload: (file: File) => void;
+  onRemove: () => void;
+  onClose: () => void;
+}) {
+  // Close on Escape
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+
+  // Any other simple fields the student record has
+  const extras = Object.entries(student as unknown as Record<string, unknown>)
+    .filter(
+      ([k, v]) =>
+        !SHOWN_FIELDS.has(k) &&
+        v !== null &&
+        v !== undefined &&
+        v !== "" &&
+        typeof v !== "object",
+    )
+    .map(([k, v]) => [fieldLabel(k), String(v)] as const);
+
+  const rows: [string, ReactNode][] = [
+    ["Student ID", student.id],
+    ["Name", student.name],
+    ["Course", student.course || "—"],
+    ["Batch timing", student.batchTiming || "—"],
+    ["Faculty", facultyName],
+    ["Syllabus status", student.syllabusStatus ?? "—"],
+    ["Tests conducted", student.testsConducted ?? "—"],
+    ["Added on", new Date(student.createdAt).toLocaleDateString("en-IN")],
+    [
+      "Phone number",
+      phone ? <a href={`tel:${phone}`}>{phone}</a> : "No phone number saved",
+    ],
+    ["Address", address || "No address saved"],
+    ...extras,
+  ];
+
+  return createPortal(
+    <div
+      onClick={onClose}
+      style={{
+        position: "fixed",
+        inset: 0,
+        background: "rgba(0,0,0,0.55)",
+        display: "grid",
+        placeItems: "center",
+        zIndex: 1000,
+        padding: 16,
+      }}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${student.name} details`}
+        onClick={(e) => e.stopPropagation()}
+        style={{
+          background: "var(--card, #fff)",
+          color: "inherit",
+          borderRadius: 12,
+          padding: 20,
+          width: "min(520px, 100%)",
+          maxHeight: "90vh",
+          overflowY: "auto",
+          display: "grid",
+          gap: 14,
+          justifyItems: "center",
+        }}
+      >
+        <h3 style={{ margin: 0 }}>{student.name}</h3>
+
+        {student.photoUrl ? (
+          // eslint-disable-next-line @next/next/no-img-element
+          <img
+    src={student.photoUrl}
+    alt={student.name}
+    style={{
+      width: 100,
+      height: 100,
+      objectFit: "cover",
+      borderRadius: "50%",
+    }}
+  />
+        ) : (
+          <StudentPhoto name={student.name} url={null} />
+        )}
+
+        <div className="att-actions">
+          <label
+            className="course-btn ghost enq-view-btn"
+            style={{ cursor: uploading ? "default" : "pointer" }}
+          >
+            {uploading
+              ? "Please wait…"
+              : student.photoUrl
+                ? "Edit photo"
+                : "Upload photo"}
+            <input
+              type="file"
+              accept="image/*"
+              hidden
+              disabled={uploading}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = "";
+                if (file) onUpload(file);
+              }}
+            />
+          </label>
+          {student.photoUrl && (
+            <button
+              type="button"
+              className="course-btn ghost att-danger"
+              disabled={uploading}
+              onClick={onRemove}
+            >
+              Remove photo
+            </button>
+          )}
+        </div>
+        {message && <p className="att-message">{message}</p>}
+
+        <div style={{ width: "100%", overflowX: "auto" }}>
+          <table className="data-table">
+            <tbody>
+              {rows.map(([label, value]) => (
+                <DetailRow key={label} label={label}>
+                  {value}
+                </DetailRow>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <button type="button" className="course-btn" onClick={onClose}>
+          Close
+        </button>
+      </div>
+    </div>,
+    document.body,
+  );
+}
 function StudentsView({
   students,
   loading,
@@ -1502,15 +1702,17 @@ function StudentsView({
   error: string;
   newAdmissions: Admission[];
   oldAdmissions: Row[];
-  faculty: Faculty[]; // NEW: list of faculty to choose from
-  onAssigned: () => void; // NEW: reload students after assigning
+  faculty: Faculty[]; // list of faculty to choose from
+  onAssigned: () => void; // reload students after assigning / uploading
 }) {
   const addressFor = buildAddressLookup(newAdmissions, oldAdmissions);
   const phoneFor = buildPhoneLookup(newAdmissions, oldAdmissions);
   const [query, setQuery] = useState("");
   const [course, setCourse] = useState("All");
-  const [openId, setOpenId] = useState<number | null>(null); // NEW: expanded student
-  const [assignMsg, setAssignMsg] = useState(""); // NEW
+  const [popupId, setPopupId] = useState<number | null>(null); // student shown in the popup
+  const [assignMsg, setAssignMsg] = useState("");
+  const [uploadingId, setUploadingId] = useState<number | null>(null);
+  const [photoMsg, setPhotoMsg] = useState("");
 
   const courseOptions = [
     "All",
@@ -1532,7 +1734,7 @@ function StudentsView({
     );
   });
 
-  // NEW: save the assigned faculty for one student
+  // Save the assigned faculty for one student
   const assignFaculty = async (s: Student, value: string) => {
     setAssignMsg("");
     try {
@@ -1548,6 +1750,46 @@ function StudentsView({
       setAssignMsg((e as Error).message);
     }
   };
+
+  // Upload a new photo for one student
+  const uploadPhoto = async (s: Student, file: File) => {
+    if (!file.type.startsWith("image/")) {
+      setPhotoMsg("Please choose an image file.");
+      return;
+    }
+    if (file.size > 2 * 1024 * 1024) {
+      setPhotoMsg("Image must be smaller than 2 MB.");
+      return;
+    }
+    setUploadingId(s.id);
+    setPhotoMsg("");
+    try {
+      const body = new FormData();
+      body.append("photo", file);
+      const res = await fetch(`/api/students/${s.id}/photo`, {
+        method: "POST",
+        body, // don't set Content-Type, the browser adds the boundary
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok)
+        throw new Error(data?.error ?? "Could not upload the photo.");
+      setPhotoMsg("Photo updated.");
+      onAssigned(); // reload students so the new photoUrl shows
+    } catch (e) {
+      setPhotoMsg((e as Error).message);
+    } finally {
+      setUploadingId(null);
+    }
+  };
+
+  const openPopup = (id: number) => {
+    setPhotoMsg("");
+    setPopupId(id);
+  };
+
+  // Look the student up again so the popup shows the new photo after a reload
+  const popupStudent =
+    popupId === null ? null : (students.find((s) => s.id === popupId) ?? null);
 
   return (
     <div className="module-view">
@@ -1611,91 +1853,72 @@ function StudentsView({
                 </td>
               </tr>
             )}
-            {filtered.map((s) => {
-              const isOpen = openId === s.id;
-              const phone = s.mobile || s.phone || phoneFor(s.name);
-              const address = s.address || addressFor(s.name);
-              return (
-                <Fragment key={s.id}>
-                  <tr>
-                    <td>{s.id}</td>
-                    <td>
-                      <button
-                        type="button"
-                        className="stu-name-btn"
-                        aria-expanded={isOpen}
-                        onClick={() => setOpenId(isOpen ? null : s.id)}
-                      >
-                        <strong>{s.name}</strong>
-                        <ChevronDown
-                          size={14}
-                          style={{
-                            transform: isOpen ? "rotate(180deg)" : "none",
-                            transition: "transform .2s",
-                          }}
-                        />
-                      </button>
-                    </td>
-                    <td>{s.course}</td>
-                    <td>{s.batchTiming}</td>
-                    <td>
-                      <select
-                        aria-label={`Faculty for ${s.name}`}
-                        value={s.facultyId ?? ""}
-                        onChange={(e) => assignFaculty(s, e.target.value)}
-                      >
-                        <option value="">Not assigned</option>
-                        {faculty.map((f) => (
-                          <option key={f.id} value={f.id}>
-                            {f.name}
-                          </option>
-                        ))}
-                      </select>
-                    </td>
-                    <td>
-                      <span
-                        className={`status ${
-                          s.syllabusStatus === "Completed"
-                            ? "status-completed"
-                            : "status-active"
-                        }`}
-                      >
-                        {s.syllabusStatus ?? "—"}
-                      </span>
-                    </td>
-                    <td>{s.testsConducted ?? "—"}</td>
-                    <td>{new Date(s.createdAt).toLocaleDateString("en-IN")}</td>
-                  </tr>
-
-                  {isOpen && (
-                    <tr>
-                      <td colSpan={8}>
-                        <div className="stu-details">
-                          <StudentPhoto name={s.name} url={s.photoUrl} />
-                          <div>
-                            <span className="stu-label">Address</span>
-                            <strong>{address || "No address saved"}</strong>
-                          </div>
-                          <div>
-                            <span className="stu-label">Phone number</span>
-                            <strong>
-                              {phone ? (
-                                <a href={`tel:${phone}`}>{phone}</a>
-                              ) : (
-                                "No phone number saved"
-                              )}
-                            </strong>
-                          </div>
-                        </div>
-                      </td>
-                    </tr>
-                  )}
-                </Fragment>
-              );
-            })}
+            {filtered.map((s) => (
+              <tr key={s.id}>
+                <td>{s.id}</td>
+                <td>
+                  <button
+                    type="button"
+                    className="stu-name-btn"
+                    aria-haspopup="dialog"
+                    onClick={() => openPopup(s.id)}
+                  >
+                    <strong>{s.name}</strong>
+                  </button>
+                </td>
+                <td>{s.course}</td>
+                <td>{s.batchTiming}</td>
+                <td>
+                  <select
+                    aria-label={`Faculty for ${s.name}`}
+                    value={s.facultyId ?? ""}
+                    onChange={(e) => assignFaculty(s, e.target.value)}
+                  >
+                    <option value="">Not assigned</option>
+                    {faculty.map((f) => (
+                      <option key={f.id} value={f.id}>
+                        {f.name}
+                      </option>
+                    ))}
+                  </select>
+                </td>
+                <td>
+                  <span
+                    className={`status ${
+                      s.syllabusStatus === "Completed"
+                        ? "status-completed"
+                        : "status-active"
+                    }`}
+                  >
+                    {s.syllabusStatus ?? "—"}
+                  </span>
+                </td>
+                <td>{s.testsConducted ?? "—"}</td>
+                <td>{new Date(s.createdAt).toLocaleDateString("en-IN")}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
+
+      {popupStudent && (
+        <StudentPopup
+          student={popupStudent}
+          address={
+            popupStudent.address || addressFor(popupStudent.name) || undefined
+          }
+          phone={
+            popupStudent.mobile ||
+            popupStudent.phone ||
+            phoneFor(popupStudent.name) ||
+            undefined
+          }
+          uploading={uploadingId === popupStudent.id}
+          message={photoMsg}
+          onUpload={(file) => uploadPhoto(popupStudent, file)}
+          onClose={() => setPopupId(null)}
+        />
+      )}
     </div>
   );
 }
@@ -2725,7 +2948,9 @@ function AttendanceView({
                 {weekDays.map((d, i) => (
                   <th key={d}>
                     {DAY_SHORT[i]}
-                    <div style={{ fontSize: 11, fontWeight: 400, opacity: 0.7 }}>
+                    <div
+                      style={{ fontSize: 11, fontWeight: 400, opacity: 0.7 }}
+                    >
                       {fmtDate(d)}
                     </div>
                   </th>
@@ -5033,9 +5258,14 @@ function seatSlot(list: Student[]) {
   return { seats, overflow };
 }
 
-type SlotDraft = Record<number, {
-  facultyId: string | number | readonly string[] | undefined; systemNo: string; batchTiming: string 
-}>;
+type SlotDraft = Record<
+  number,
+  {
+    facultyId: string | number | readonly string[] | undefined;
+    systemNo: string;
+    batchTiming: string;
+  }
+>;
 
 // Timetable: which student sits at which system (PC) in each time slot.
 // View shows the slot's details, Edit changes PC / timing, Update saves.
@@ -5387,8 +5617,7 @@ function ScheduleView({
                         <strong>Over capacity – needs another slot:</strong>{" "}
                         {sl.overflow
                           .map(
-                            (s) =>
-                              `${s.name} (${s.course}, ${facultyName(s)})`,
+                            (s) => `${s.name} (${s.course}, ${facultyName(s)})`,
                           )
                           .join(", ")}
                       </td>

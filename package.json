@@ -13,6 +13,7 @@
     "@fluritheme/snow-globe": "^2.0.0",
     "@neondatabase/serverless": "^1.2.2",
     "@vercel/analytics": "1.6.1",
+    "@vercel/blob": "^3.0.1",
     "better-auth": "^1.7.29",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
