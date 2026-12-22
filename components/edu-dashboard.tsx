@@ -1565,7 +1565,7 @@ function StudentPopup({
         v !== "" &&
         typeof v !== "object",
     )
-    .map(([k, v]) => [fieldLabel(k), String(v)] as const);
+    .map(([k, v]): [string, string] => [fieldLabel(k), String(v)]);
 
   const rows: [string, ReactNode][] = [
     ["Student ID", student.id],
@@ -1688,6 +1688,15 @@ function StudentPopup({
     document.body,
   );
 }
+const SYLLABUS_OPTIONS = [
+  "Completed",
+  "HTML",
+  "Word",
+  "PPT",
+  "Dictionary",
+  "Functions",
+];
+
 function StudentsView({
   students,
   loading,
@@ -1713,6 +1722,9 @@ function StudentsView({
   const [assignMsg, setAssignMsg] = useState("");
   const [uploadingId, setUploadingId] = useState<number | null>(null);
   const [photoMsg, setPhotoMsg] = useState("");
+  const [syllabusEdits, setSyllabusEdits] = useState<Record<number, string>>(
+    {},
+  );
 
   const courseOptions = [
     "All",
@@ -1734,20 +1746,53 @@ function StudentsView({
     );
   });
 
-  // Save the assigned faculty for one student
-  const assignFaculty = async (s: Student, value: string) => {
+  // Save one or more fields for a student. Returns true if saved.
+  const updateStudent = async (
+    s: Student,
+    changes: { facultyId?: number | null; syllabusStatus?: string | null },
+    failMessage: string,
+  ) => {
     setAssignMsg("");
     try {
       const res = await fetch(`/api/students/${s.id}`, {
         method: "PUT",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ facultyId: value ? Number(value) : null }),
+        body: JSON.stringify(changes),
       });
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data?.error ?? "Could not assign faculty.");
-      onAssigned();
+      if (!res.ok)
+        throw new Error(data?.error ?? `${failMessage} (${res.status})`);
+      onAssigned(); // reload students
+      return true;
     } catch (e) {
       setAssignMsg((e as Error).message);
+      return false;
+    }
+  };
+
+  // Save the assigned faculty for one student
+  const assignFaculty = (s: Student, value: string) =>
+    updateStudent(
+      s,
+      { facultyId: value ? Number(value) : null },
+      "Could not assign faculty.",
+    );
+
+  // Save the syllabus status for one student
+  const updateSyllabus = async (s: Student, value: string) => {
+    setSyllabusEdits((prev) => ({ ...prev, [s.id]: value })); // show it now
+    const saved = await updateStudent(
+      s,
+      { syllabusStatus: value || null },
+      "Could not update syllabus status.",
+    );
+    if (!saved) {
+      // undo the change
+      setSyllabusEdits((prev) => {
+        const next = { ...prev };
+        delete next[s.id];
+        return next;
+      });
     }
   };
 
@@ -1774,7 +1819,7 @@ function StudentsView({
       if (!res.ok)
         throw new Error(data?.error ?? "Could not upload the photo.");
       setPhotoMsg("Photo updated.");
-      onAssigned(); // reload students so the new photoUrl shows
+      onAssigned();
     } catch (e) {
       setPhotoMsg((e as Error).message);
     } finally {
@@ -1853,50 +1898,64 @@ function StudentsView({
                 </td>
               </tr>
             )}
-            {filtered.map((s) => (
-              <tr key={s.id}>
-                <td>{s.id}</td>
-                <td>
-                  <button
-                    type="button"
-                    className="stu-name-btn"
-                    aria-haspopup="dialog"
-                    onClick={() => openPopup(s.id)}
-                  >
-                    <strong>{s.name}</strong>
-                  </button>
-                </td>
-                <td>{s.course}</td>
-                <td>{s.batchTiming}</td>
-                <td>
-                  <select
-                    aria-label={`Faculty for ${s.name}`}
-                    value={s.facultyId ?? ""}
-                    onChange={(e) => assignFaculty(s, e.target.value)}
-                  >
-                    <option value="">Not assigned</option>
-                    {faculty.map((f) => (
-                      <option key={f.id} value={f.id}>
-                        {f.name}
-                      </option>
-                    ))}
-                  </select>
-                </td>
-                <td>
-                  <span
-                    className={`status ${
-                      s.syllabusStatus === "Completed"
-                        ? "status-completed"
-                        : "status-active"
-                    }`}
-                  >
-                    {s.syllabusStatus ?? "—"}
-                  </span>
-                </td>
-                <td>{s.testsConducted ?? "—"}</td>
-                <td>{new Date(s.createdAt).toLocaleDateString("en-IN")}</td>
-              </tr>
-            ))}
+            {filtered.map((s) => {
+              const syllabus = syllabusEdits[s.id] ?? s.syllabusStatus ?? "";
+              return (
+                <tr key={s.id}>
+                  <td>{s.id}</td>
+                  <td>
+                    <button
+                      type="button"
+                      className="stu-name-btn"
+                      aria-haspopup="dialog"
+                      onClick={() => openPopup(s.id)}
+                    >
+                      <strong>{s.name}</strong>
+                    </button>
+                  </td>
+                  <td>{s.course}</td>
+                  <td>{s.batchTiming}</td>
+                  <td>
+                    <select
+                      aria-label={`Faculty for ${s.name}`}
+                      value={s.facultyId ?? ""}
+                      onChange={(e) => assignFaculty(s, e.target.value)}
+                    >
+                      <option value="">Not assigned</option>
+                      {faculty.map((f) => (
+                        <option key={f.id} value={f.id}>
+                          {f.name}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>
+                    <select
+                      aria-label={`Syllabus status for ${s.name}`}
+                      className={`status ${
+                        syllabus === "Completed"
+                          ? "status-completed"
+                          : "status-active"
+                      }`}
+                      value={syllabus}
+                      onChange={(e) => updateSyllabus(s, e.target.value)}
+                    >
+                      <option value="">—</option>
+                      {syllabus && !SYLLABUS_OPTIONS.includes(syllabus) && (
+                        <option value={syllabus}>{syllabus}</option>
+                      )}
+                      {SYLLABUS_OPTIONS.map((o) => (
+                        <option key={o} value={o}>
+                          {o}
+                        </option>
+                      ))}
+                    </select>
+                  </td>
+                  <td>{s.testsConducted ?? "—"}</td>
+                  <td>{new Date(s.createdAt).toLocaleDateString("en-IN")}</td>
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
@@ -1917,12 +1976,16 @@ function StudentsView({
           message={photoMsg}
           onUpload={(file) => uploadPhoto(popupStudent, file)}
           onClose={() => setPopupId(null)}
+          facultyName={
+            faculty.find((f) => f.id === popupStudent.facultyId)?.name ??
+            "Not assigned"
+          }
+          onRemove={() => setPhotoMsg("Remove is not set up yet.")}
         />
       )}
     </div>
   );
 }
-
 type Row = Record<string, unknown>;
 
 // "created_at" / "batchTiming" -> "Created at" / "Batch timing"

@@ -5,7 +5,7 @@ export const dynamic = "force-dynamic";
 
 const sql = neon(process.env.DATABASE_URL!);
 
-// PUT: update systemNo, batchTiming and/or facultyId (only the fields sent)
+// PUT: update only the fields that are sent
 export async function PUT(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -57,6 +57,16 @@ export async function PUT(
       await sql`
         UPDATE "GreenEFX_students"
         SET "batchTiming" = ${batchTiming}
+        WHERE "id" = ${studentId}
+      `;
+      updated++;
+    }
+
+    if ("syllabusStatus" in body) {
+      const syllabusStatus = String(body.syllabusStatus ?? "").trim() || null;
+      await sql`
+        UPDATE "GreenEFX_students"
+        SET "syllabusStatus" = ${syllabusStatus}
         WHERE "id" = ${studentId}
       `;
       updated++;
